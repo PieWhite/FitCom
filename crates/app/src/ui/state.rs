@@ -398,43 +398,6 @@ pub enum TimelineItem {
         /// Already offered in the chat: the card says so and drops the button.
         shared: bool,
     },
-    /// The puzzle of the day, which shows up in #general at 07:00 (2026-08-20).
-    ///
-    /// Not an op and never on the wire: every peer can work out on its own that today is
-    /// today, so a card carries no information anybody has to be told. Three peers each
-    /// posting a "here is today's puzzle" message would be three cards, and the oplog has
-    /// no way to make them one — `seq` is per author. What *does* travel is the results.
-    Wordle {
-        /// The puzzle's date as `YYYYMMDD`. The key everything else is grouped by.
-        day: u32,
-        /// 07:00 local on that day: where the card sits between the messages, and the
-        /// time the log prints next to it.
-        at: i64,
-        /// The number the real Wordle prints above it. Only known for a day this machine
-        /// fetched itself.
-        number: Option<u32>,
-        /// What the button does: `play`, `continue`, `done`, `waiting` (the word has not
-        /// arrived), or `past` (an older day, which cannot be played any more).
-        action: String,
-        /// Guesses used on an unfinished game of today.
-        progress: u8,
-        /// Everyone who played, best score first.
-        results: Vec<WordleScore>,
-    },
-    /// Today's Krillion dive card in #general (2026-12-16). Same non-op card design as Wordle.
-    Krillion {
-        day: u32,
-        at: i64,
-        number: Option<u32>,
-        /// `play`, `continue`, `done`, `waiting`, or `past`.
-        action: String,
-        /// Rounds completed on an unfinished dive of today.
-        progress: u8,
-        /// Total rounds in the dive (normally 7).
-        total: u8,
-        /// Everyone who played, highest score first.
-        results: Vec<KrillionScore>,
-    },
 }
 
 /// An `OpId` in a shape the view can hand straight back to a command.
@@ -648,6 +611,9 @@ pub struct WordleState {
     pub board: Option<WordleBoard>,
     /// Why the last guess was not accepted.
     pub error: Option<String>,
+    /// Everyone who finished today's puzzle, best score first (shown inside the dialog).
+    #[serde(default)]
+    pub today_results: Vec<WordleScore>,
     /// Highest points first. Only peers who ever played show up.
     pub standings: Vec<WordleStanding>,
     /// How many guesses a game allows, so the frontend does not carry its own copy.
@@ -700,6 +666,10 @@ pub struct KrillionStanding {
     pub best_score: u16,
 }
 
+fn default_krillion_volume() -> f32 {
+    krillion::STANDAARD_VOLUME
+}
+
 /// Today's Krillion dive and the leaderboard over all days.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct KrillionState {
@@ -716,6 +686,11 @@ pub struct KrillionState {
     pub correction_seq: u64,
     #[serde(default)]
     pub submitting: bool,
+    #[serde(default = "default_krillion_volume")]
+    pub volume: f32,
+    /// Everyone who finished today's dive, highest score first (shown inside the dialog).
+    #[serde(default)]
+    pub today_results: Vec<KrillionScore>,
     pub standings: Vec<KrillionStanding>,
     pub rounds: usize,
     pub max_score: u16,
@@ -1485,12 +1460,9 @@ pub fn timeline_of(
 
     items.sort_by_key(|(lamport, author, _, _)| (*lamport, *author));
 
-    // The daily Wordle card is not an op, so it has no lamport to sort on — it is placed
-    // by the clock instead, right before the first thing said or posted after 07:00 that
-    // day. An item without a clock (`at == 0`) inherits the last one seen.
+    // Local non-op cards (like a saved clip) are placed by wall clock in #general.
     let mut kaarten = if channel == Channel::GENERAL {
-        let mut k = wordle_cards(snap, me, &hues);
-        k.extend(krillion_cards(snap, me, &hues));
+        let mut k = Vec::new();
         if let Some(c) = snap.clips.as_ref().and_then(|c| c.kaart.as_ref()) {
             k.push((
                 c.at,
@@ -1538,6 +1510,34 @@ fn wordle_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> Word
         })
         .collect();
 
+    let today_group: Vec<&fitcom_store::WordleEntry> = snap
+        .timeline
+        .wordle
+        .iter()
+        .filter(|e| e.day == snap.wordle.dag)
+        .collect();
+    let today_entries: Vec<fitcom_store::WordleEntry> =
+        today_group.iter().map(|e| (*e).clone()).collect();
+    let winners = wordle::winnaars(&today_entries);
+    let mut today_results: Vec<WordleScore> = today_group
+        .into_iter()
+        .map(|e| WordleScore {
+            peer: e.author.to_string(),
+            name: display_name(snap, e.author, &e.author.to_string()[..8]),
+            avatar: hues.get(&e.author).copied().unwrap_or(3),
+            mine: e.author == me,
+            guesses: e.guesses,
+            solved: e.solved,
+            pattern: e.pattern.clone(),
+            seconds: e.seconds,
+            won: winners.contains(&e.author),
+        })
+        .collect();
+    fn sorteersleutel(s: &WordleScore) -> (bool, u8, u32, &str) {
+        (!s.solved, s.guesses, s.seconds.unwrap_or(u32::MAX), &s.peer)
+    }
+    today_results.sort_by(|a, b| sorteersleutel(a).cmp(&sorteersleutel(b)));
+
     WordleState {
         day: snap.wordle.dag,
         board: snap.wordle.bord.as_ref().map(|b| WordleBoard {
@@ -1556,6 +1556,7 @@ fn wordle_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> Word
             seconds: b.seconden,
         }),
         error: snap.wordle.fout.clone(),
+        today_results,
         standings,
         tries: wordle::POGINGEN,
     }
@@ -1576,6 +1577,37 @@ fn krillion_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> Kr
             best_score: st.beste,
         })
         .collect();
+
+    let today_group: Vec<&fitcom_store::KrillionEntry> = snap
+        .timeline
+        .krillion
+        .iter()
+        .filter(|e| e.day == snap.krillion.dag)
+        .collect();
+    let today_entries: Vec<fitcom_store::KrillionEntry> =
+        today_group.iter().map(|e| (*e).clone()).collect();
+    let winners = krillion::winnaars(&today_entries);
+    let mut today_results: Vec<KrillionScore> = today_group
+        .into_iter()
+        .map(|e| KrillionScore {
+            peer: e.author.to_string(),
+            name: display_name(snap, e.author, &e.author.to_string()[..8]),
+            avatar: hues.get(&e.author).copied().unwrap_or(3),
+            mine: e.author == me,
+            score: e.score,
+            pattern: e.pattern.clone(),
+            seconds: e.seconds,
+            won: winners.contains(&e.author),
+        })
+        .collect();
+    fn sorteersleutel(s: &KrillionScore) -> (std::cmp::Reverse<u16>, u32, &str) {
+        (
+            std::cmp::Reverse(s.score),
+            s.seconds.unwrap_or(u32::MAX),
+            &s.peer,
+        )
+    }
+    today_results.sort_by(|a, b| sorteersleutel(a).cmp(&sorteersleutel(b)));
 
     KrillionState {
         day: snap.krillion.dag,
@@ -1608,227 +1640,12 @@ fn krillion_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> Kr
         correction: snap.krillion.correctie.clone(),
         correction_seq: snap.krillion.correctie_seq,
         submitting: snap.krillion.bezig,
+        volume: snap.krillion.volume,
+        today_results,
         standings,
         rounds: krillion::RONDEN,
         max_score: krillion::MAX_SCORE,
     }
-}
-
-/// One card per Krillion day, with the time it belongs at. Mirrors `wordle_cards`.
-fn krillion_cards(
-    snap: &Snapshot,
-    me: PeerId,
-    hues: &HashMap<PeerId, u8>,
-) -> Vec<(i64, TimelineItem)> {
-    let per_dag: HashMap<u32, &[fitcom_store::KrillionEntry]> =
-        krillion::per_dag(&snap.timeline.krillion)
-            .into_iter()
-            .filter_map(|groep| groep.first().map(|e| (e.day, groep)))
-            .collect();
-
-    let kaarten = &snap.timeline.krillion_cards;
-
-    let mut dagen: Vec<u32> = snap
-        .krillion
-        .nummers
-        .keys()
-        .copied()
-        .chain(per_dag.keys().copied())
-        .chain(kaarten.keys().copied())
-        .filter(|d| *d <= snap.krillion.dag)
-        .collect();
-    dagen.sort_unstable();
-    dagen.dedup();
-
-    dagen
-        .into_iter()
-        .map(|day| {
-            let groep = per_dag.get(&day).copied().unwrap_or(&[]);
-            let winners = krillion::winnaars(groep);
-            let mut results: Vec<KrillionScore> = groep
-                .iter()
-                .map(|e| KrillionScore {
-                    peer: e.author.to_string(),
-                    name: display_name(snap, e.author, &e.author.to_string()[..8]),
-                    avatar: hues.get(&e.author).copied().unwrap_or(3),
-                    mine: e.author == me,
-                    score: e.score,
-                    pattern: e.pattern.clone(),
-                    seconds: e.seconds,
-                    won: winners.contains(&e.author),
-                })
-                .collect();
-            // Highest score first, then quickest, then peer id for deterministic order.
-            fn sorteersleutel(s: &KrillionScore) -> (std::cmp::Reverse<u16>, u32, &str) {
-                (
-                    std::cmp::Reverse(s.score),
-                    s.seconds.unwrap_or(u32::MAX),
-                    &s.peer,
-                )
-            }
-            results.sort_by(|a, b| sorteersleutel(a).cmp(&sorteersleutel(b)));
-
-            let vandaag = day == snap.krillion.dag;
-            let action = match (vandaag, snap.krillion.bord.as_ref()) {
-                (false, _) => "past",
-                (true, None) => "waiting",
-                (true, Some(b)) if b.afgerond => "done",
-                (true, Some(b)) if b.fase == krillion::Fase::Intro => "play",
-                (true, Some(_)) => "continue",
-            };
-
-            let op_moment = kaarten.get(&day).map_or(krillion::openbaar_op(day), |k| {
-                k.at.max(krillion::openbaar_op(day))
-                    .min(fitcom_store::now_millis().max(krillion::openbaar_op(day)))
-            });
-
-            (
-                op_moment,
-                TimelineItem::Krillion {
-                    day,
-                    at: op_moment,
-                    number: snap
-                        .krillion
-                        .nummers
-                        .get(&day)
-                        .copied()
-                        .or_else(|| kaarten.get(&day).map(|k| k.number).filter(|n| *n != 0)),
-                    action: action.to_string(),
-                    progress: if vandaag {
-                        snap.krillion
-                            .bord
-                            .as_ref()
-                            .map_or(0, |b| b.resultaten.len() as u8)
-                    } else {
-                        0
-                    },
-                    total: if vandaag {
-                        snap.krillion
-                            .bord
-                            .as_ref()
-                            .map_or(krillion::RONDEN as u8, |b| b.totaal_ronden as u8)
-                    } else {
-                        krillion::RONDEN as u8
-                    },
-                    results,
-                },
-            )
-        })
-        .collect()
-}
-
-/// One card per Wordle day, with the time it belongs at. Sorted oldest first.
-///
-/// A day shows up here as soon as *either* this machine fetched its word, *or* somebody's
-/// result for it arrived, *or* somebody put the card in the chat by hand (the + menu, an
-/// `OpKind::WordleCard`). The second case is the day you were away and the others played;
-/// the third is the day your own fetch failed, so you have no word and would otherwise draw
-/// nothing at all.
-///
-/// Never a day beyond the current one: a peer with a fast clock must not be able to put
-/// tomorrow's card in today's log.
-///
-/// **Where the card sits.** Normally at 07:00, the hour it belongs to. A day somebody
-/// announced by hand sits at the moment they pressed the button instead — that is the whole
-/// point of the button, since a card at 07:00 is buried above a day's worth of messages.
-/// That time comes off another machine's clock, so it is clamped to `[07:00, now]`: a peer
-/// whose clock is wrong may not fling the card to 1970 or into next week.
-fn wordle_cards(
-    snap: &Snapshot,
-    me: PeerId,
-    hues: &HashMap<PeerId, u8>,
-) -> Vec<(i64, TimelineItem)> {
-    let per_dag: HashMap<u32, &[fitcom_store::WordleEntry]> =
-        wordle::per_dag(&snap.timeline.wordle)
-            .into_iter()
-            .filter_map(|groep| groep.first().map(|e| (e.day, groep)))
-            .collect();
-
-    let kaarten = &snap.timeline.wordle_cards;
-
-    let mut dagen: Vec<u32> = snap
-        .wordle
-        .nummers
-        .keys()
-        .copied()
-        .chain(per_dag.keys().copied())
-        .chain(kaarten.keys().copied())
-        .filter(|d| *d <= snap.wordle.dag)
-        .collect();
-    dagen.sort_unstable();
-    dagen.dedup();
-
-    dagen
-        .into_iter()
-        .map(|day| {
-            let groep = per_dag.get(&day).copied().unwrap_or(&[]);
-            let winners = wordle::winnaars(groep);
-            let mut results: Vec<WordleScore> = groep
-                .iter()
-                .map(|e| WordleScore {
-                    peer: e.author.to_string(),
-                    name: display_name(snap, e.author, &e.author.to_string()[..8]),
-                    avatar: hues.get(&e.author).copied().unwrap_or(3),
-                    mine: e.author == me,
-                    guesses: e.guesses,
-                    solved: e.solved,
-                    pattern: e.pattern.clone(),
-                    seconds: e.seconds,
-                    won: winners.contains(&e.author),
-                })
-                .collect();
-            // Best first: whoever solved it, in the fewest guesses, and then the quickest
-            // — the same order the point is handed out in, so the winner sits on top. An
-            // unmeasured time sorts last, exactly as it scores. A peer id breaks what is
-            // left over, so every machine draws the same order.
-            fn sorteersleutel(s: &WordleScore) -> (bool, u8, u32, &str) {
-                (!s.solved, s.guesses, s.seconds.unwrap_or(u32::MAX), &s.peer)
-            }
-            results.sort_by(|a, b| sorteersleutel(a).cmp(&sorteersleutel(b)));
-
-            let vandaag = day == snap.wordle.dag;
-            let action = match (vandaag, snap.wordle.bord.as_ref()) {
-                (false, _) => "past",
-                (true, None) => "waiting",
-                (true, Some(b)) if b.klaar => "done",
-                (true, Some(b)) if b.rijen.is_empty() => "play",
-                (true, Some(_)) => "continue",
-            };
-
-            // 07:00, tenzij iemand de kaart met de hand in de chat zette — dan daar, maar
-            // nooit vóór 07:00 en nooit in de toekomst. Zie de doc hierboven.
-            // Niet `clamp`: die paniekt als de ondergrens boven de bovengrens uitkomt, en
-            // dat mag nooit van een klok afhangen in de tekenlaag.
-            let op_moment = kaarten.get(&day).map_or(wordle::openbaar_op(day), |k| {
-                k.at.max(wordle::openbaar_op(day))
-                    .min(fitcom_store::now_millis().max(wordle::openbaar_op(day)))
-            });
-
-            (
-                op_moment,
-                TimelineItem::Wordle {
-                    day,
-                    at: op_moment,
-                    // Wat deze pc zelf weet gaat voor; het nummer uit de aankondiging is
-                    // de terugval voor de dag die we nooit opgehaald kregen. `0` betekent
-                    // daar "onbekend", en dan tekent de kaart gewoon geen nummer.
-                    number: snap
-                        .wordle
-                        .nummers
-                        .get(&day)
-                        .copied()
-                        .or_else(|| kaarten.get(&day).map(|k| k.number).filter(|n| *n != 0)),
-                    action: action.to_string(),
-                    progress: if vandaag {
-                        snap.wordle.bord.as_ref().map_or(0, |b| b.rijen.len() as u8)
-                    } else {
-                        0
-                    },
-                    results,
-                },
-            )
-        })
-        .collect()
 }
 
 /// Whether a message or file belongs to the conversation on screen.
@@ -2043,11 +1860,10 @@ mod tests {
         }
     }
 
-    /// The card is not an op, so it has no lamport — it is slotted in by the clock. This
-    /// is the test for that seam: 07:00 comes after anything said at 06:00 and before
-    /// anything said at 08:00, on the day it belongs to.
+    /// Wordle lives behind its game button and `+` menu rather than injecting cards into
+    /// `#general`, while today's peer results are surfaced directly in `WordleState::today_results`.
     #[test]
-    fn the_wordle_card_lands_at_seven_in_the_morning() {
+    fn wordle_stays_out_of_chat_and_surfaces_todays_results_in_dialog_state() {
         let dag = 20_260_820;
         let zeven = crate::wordle::openbaar_op(dag);
         let uur = 3_600_000;
@@ -2068,14 +1884,24 @@ mod tests {
                 bericht(2, zeven + uur),
                 bericht(3, zeven + 2 * uur),
             ],
-            wordle: vec![fitcom_store::WordleEntry {
-                day: dag,
-                author: peer(2),
-                guesses: 3,
-                solved: true,
-                pattern: "2".repeat(15),
-                seconds: Some(120),
-            }],
+            wordle: vec![
+                fitcom_store::WordleEntry {
+                    day: dag,
+                    author: peer(2),
+                    guesses: 3,
+                    solved: true,
+                    pattern: "2".repeat(15),
+                    seconds: Some(120),
+                },
+                fitcom_store::WordleEntry {
+                    day: dag - 1,
+                    author: peer(2),
+                    guesses: 4,
+                    solved: true,
+                    pattern: String::new(),
+                    seconds: None,
+                },
+            ],
             ..Default::default()
         };
         let snap = Snapshot {
@@ -2088,19 +1914,11 @@ mod tests {
             ..Default::default()
         };
 
-        let soorten: Vec<&str> = timeline_of(&snap, Channel::GENERAL, peer(1), "me")
-            .iter()
-            .map(|i| match i {
-                TimelineItem::Wordle { .. } => "card",
-                _ => "message",
-            })
-            .collect();
-        assert_eq!(soorten, ["message", "card", "message", "message"]);
-
-        // And nowhere else: a DM is not where the daily puzzle shows up.
-        assert!(!timeline_of(&snap, Channel::dm(peer(2)), peer(1), "me")
-            .iter()
-            .any(|i| matches!(i, TimelineItem::Wordle { .. })));
+        assert_eq!(timeline_of(&snap, Channel::GENERAL, peer(1), "me").len(), 3);
+        let state = wordle_state(&snap, peer(1), &HashMap::new());
+        assert_eq!(state.today_results.len(), 1);
+        assert_eq!(state.today_results[0].guesses, 3);
+        assert!(state.today_results[0].won);
     }
 
     /// The local clip card sits in #general only, carries what the engine says about the
@@ -2136,51 +1954,6 @@ mod tests {
         });
         assert!(has(&snap, Channel::GENERAL));
         assert!(!has(&snap, Channel::dm(peer(2))));
-    }
-
-    /// A day this machine never fetched still gets a card as soon as somebody's result
-    /// arrives — that is the day you were away — but a day beyond the current one never
-    /// does, however far ahead the other peer's clock runs.
-    #[test]
-    fn a_card_appears_for_a_missed_day_and_never_for_a_future_one() {
-        let vandaag = 20_260_820;
-        let timeline = fitcom_store::Timeline {
-            wordle: vec![
-                fitcom_store::WordleEntry {
-                    day: 20_260_819,
-                    author: peer(2),
-                    guesses: 4,
-                    solved: true,
-                    pattern: String::new(),
-                    seconds: None,
-                },
-                fitcom_store::WordleEntry {
-                    day: 20_260_821,
-                    author: peer(2),
-                    guesses: 2,
-                    solved: true,
-                    pattern: String::new(),
-                    seconds: None,
-                },
-            ],
-            ..Default::default()
-        };
-        let snap = Snapshot {
-            timeline: std::sync::Arc::new(timeline),
-            wordle: crate::engine::WordleView {
-                dag: vandaag,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dagen: Vec<u32> = timeline_of(&snap, Channel::GENERAL, peer(1), "me")
-            .iter()
-            .filter_map(|i| match i {
-                TimelineItem::Wordle { day, .. } => Some(*day),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(dagen, [20_260_819], "morgen hoort er niet bij te staan");
     }
 
     /// The fixture mode loads what this module serializes. A field that serializes but does

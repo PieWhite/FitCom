@@ -1,7 +1,6 @@
-//! Slice E: the puzzle of the day. The card in the log (`render_card`, called by the
-//! timeline for `TimelineItem::Wordle`) and the inside of the Wordle dialog (`render_panel`:
-//! board, status line, on-screen keyboard, standings), plus the one function every key goes
-//! through (`press`), physical or drawn.
+//! Slice E: the daily Wordle dialog (`render_panel`: board, status line, on-screen keyboard,
+//! today's games, standings), plus the one function every key goes through (`press`), physical
+//! or drawn.
 //!
 //! Typed letters live in `v.wordle_typed`. A row that lands clears them, a rejected guess
 //! keeps them (`typed_row`, `apply_key`); the old `renderWordle` did that while drawing, which
@@ -10,11 +9,11 @@
 
 use super::super::commands;
 use super::super::icons::Icon;
-use super::super::state::{TimelineItem, WordleBoard, WordleScore, WordleState};
+use super::super::state::{WordleBoard, WordleScore, WordleState};
 use super::super::theme::{self, c};
 use super::format;
 use super::widgets::{section_label, Btn, BtnKind};
-use super::{AppSnapshot, AppView, Dialog, ViewState};
+use super::{AppSnapshot, AppView, ViewState};
 use gpui_kit::{
     div, prelude::FluentBuilder, px, relative, AnyElement, App, ClickEvent, Context, Div,
     HighlightStyle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString,
@@ -114,15 +113,7 @@ pub fn press(app: &mut AppView, key: WordleKey, cx: &mut Context<AppView>) {
     }
 }
 
-// ------------------------------------------------------------------ the card
-
-/// `wordleTitle`: `Wordle 1,932`, or bare `Wordle` for a day this machine did not fetch.
-fn card_title(number: Option<u32>) -> String {
-    match number {
-        Some(n) if n > 0 => format!("Wordle {}", format::fmt_thousands(n)),
-        _ => "Wordle".into(),
-    }
-}
+// ------------------------------------------------------------------ shared score helpers
 
 /// `wordleResult`: `4/6 · 1:23`, `failed · 4:05`, or without a time when the peer sent none.
 fn result_line(r: &WordleScore, tries: u8) -> String {
@@ -154,10 +145,9 @@ fn pips(pattern: &str) -> Option<Div> {
                 .map(|m| div().size(px(8.)).rounded(px(2.)).bg(mark_colour(*m))),
         )
     });
-    // 6px margin plus the 3px the old inline-grid gained from sitting on a line box.
     Some(
         div()
-            .mt(px(9.))
+            .mt(px(7.))
             .flex()
             .flex_col()
             .items_center()
@@ -181,176 +171,6 @@ fn on_mark(m: u8) -> gpui_kit::Rgba {
     } else {
         c::VOID
     }
-}
-
-/// The card's one button (`wordleButton`). Every action that is not "waiting" opens the
-/// dialog, whatever day the card is: the dialog always shows today.
-fn card_button(snap: &AppSnapshot, day: u32, action: &str, progress: u8) -> Btn {
-    let tries = snap.s.wordle.tries;
-    let open = snap
-        .app
-        .listener(|app, _: &ClickEvent, window, cx| app.open_dialog(Dialog::Wordle, window, cx));
-    let btn = |label: String, icon: Icon, kind: BtnKind| {
-        Btn::new(("wdl-btn", day), label).icon(icon).kind(kind)
-    };
-    match action {
-        "play" => btn("Play today's puzzle".into(), Icon::Play, BtnKind::Primary).on_click(open),
-        "continue" => btn(
-            format!("Continue \u{00b7} {progress}/{tries}"),
-            Icon::Play,
-            BtnKind::Primary,
-        )
-        .on_click(open),
-        "done" => btn("Show the board".into(), Icon::Tiles, BtnKind::Ghost).on_click(open),
-        "waiting" => btn(
-            "Today's word has not arrived yet".into(),
-            Icon::Tiles,
-            BtnKind::Plain,
-        )
-        .disabled(true),
-        _ => btn("Standings".into(), Icon::Tiles, BtnKind::Ghost).on_click(open),
-    }
-}
-
-/// The puzzle-of-the-day card in the log (`wordleCard`). Today's card leads with its
-/// button; a past day leads with the scores and keeps a small Standings button under them.
-/// The others' squares stay hidden until your own game of today is over.
-pub fn render_card(
-    snap: &AppSnapshot,
-    item: &TimelineItem,
-    _window: &mut Window,
-    _cx: &mut App,
-) -> AnyElement {
-    let TimelineItem::Wordle {
-        day,
-        at,
-        number,
-        action,
-        progress,
-        results,
-    } = item
-    else {
-        return div().into_any_element();
-    };
-    let (day, tries) = (*day, snap.s.wordle.tries);
-    let past = action == "past";
-    let spoilers = past || action == "done";
-
-    let scores = (!results.is_empty()).then(|| {
-        div().flex().gap(px(6.)).children(results.iter().map(|r| {
-            let won = r.won;
-            div()
-                .flex_1()
-                .min_w_0()
-                .p(px(6.))
-                .rounded(theme::RADIUS_FIELD)
-                .border_1()
-                .border_color(if won { theme::ONLINE } else { theme::BORDER })
-                .when(won, |d| d.bg(theme::BG_SELECTED))
-                .text_color(if won { theme::TEXT_STRONG } else { theme::TEXT })
-                .flex()
-                .flex_col()
-                .items_center()
-                .text_size(px(11.5))
-                .child(div().w_full().text_center().truncate().child(if r.mine {
-                    "You".to_string()
-                } else {
-                    r.name.clone()
-                }))
-                .child(
-                    div()
-                        .mt(px(1.))
-                        .font_family(theme::MONO_FONT)
-                        .text_color(theme::TEXT_MUTED)
-                        .child(result_line(r, tries)),
-                )
-                .when_some(spoilers.then(|| pips(&r.pattern)).flatten(), |d, grid| {
-                    d.child(grid)
-                })
-        }))
-    });
-
-    let note: Option<String> = if results.is_empty() {
-        Some(
-            if past {
-                "Nobody played this one."
-            } else {
-                "Nobody has played yet today."
-            }
-            .into(),
-        )
-    } else if !spoilers {
-        Some("The squares appear once you have finished your own game.".into())
-    } else {
-        None
-    };
-
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .px(px(14.))
-        .py(px(8.))
-        .border_b_1()
-        .border_color(theme::BORDER)
-        .child(div().text_color(theme::ACCENT).child(Icon::Tiles.size(14.)))
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(gpui_kit::FontWeight::MEDIUM)
-                .text_color(theme::TEXT_STRONG)
-                .child(card_title(*number)),
-        )
-        .child(
-            div()
-                .ml_auto()
-                .font_family(theme::MONO_FONT)
-                .text_size(theme::LABEL_TEXT)
-                .text_color(theme::TEXT_MUTED)
-                .child(format::fmt_day(*at)),
-        );
-
-    let body = div()
-        .p(px(12.))
-        .flex()
-        .flex_col()
-        .when(!past, |d| {
-            d.child(card_button(snap, day, action, *progress).full_width())
-        })
-        .when_some(scores, |d, scores| {
-            d.child(scores.when(!past, |s| s.mt(px(10.))))
-        })
-        .when_some(note, |d, note| {
-            d.child(
-                div()
-                    .mt(px(8.))
-                    .text_size(px(11.5))
-                    .text_color(theme::TEXT_MUTED)
-                    .line_height(relative(1.45))
-                    .child(note),
-            )
-        })
-        .when(past, |d| {
-            d.child(
-                div()
-                    .mt(px(8.))
-                    .flex()
-                    .child(card_button(snap, day, action, *progress)),
-            )
-        });
-
-    div()
-        .id(("wdl-card", day))
-        .mt(px(6.))
-        .mb(px(2.))
-        .max_w(px(440.))
-        .rounded(theme::RADIUS_CARD)
-        .overflow_hidden()
-        .border_1()
-        .border_color(theme::BORDER)
-        .child(head)
-        .child(body)
-        .into_any_element()
 }
 
 // ------------------------------------------------------------------ the dialog
@@ -479,9 +299,11 @@ fn status(w: &WordleState) -> Vec<Div> {
         if let Some(e) = &w.error {
             lines.push(line(e.clone(), None, true));
         }
-        let text = "Today's word could not be fetched yet. It is tried again every quarter of an hour; without it there is nothing to guess. + beside the message box tries now and puts the card in the chat for everyone.";
-        let plus = text.find("+ beside").map(|i| i..i + 1);
-        lines.push(line(text.into(), plus, false));
+        lines.push(line(
+            "Today's word could not be fetched yet. FitCom retries automatically every 15 minutes, or you can try again right now.".into(),
+            None,
+            false,
+        ));
         return lines;
     };
     if board.done && board.won {
@@ -594,6 +416,69 @@ fn keyboard(snap: &AppSnapshot, w: &WordleState) -> Option<Div> {
     )
 }
 
+/// Everyone who finished today's Wordle, shown inside the dialog with spoiler protection
+/// until you finish your own game.
+fn today_games(w: &WordleState, spoilers: bool) -> Option<Div> {
+    if w.today_results.is_empty() {
+        return None;
+    }
+    let tries = w.tries.max(crate::wordle::POGINGEN);
+    let cards = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(6.))
+        .children(w.today_results.iter().map(|r| {
+            let won = r.won;
+            div()
+                .flex_1()
+                .min_w(px(110.))
+                .p(px(8.))
+                .rounded(theme::RADIUS_FIELD)
+                .border_1()
+                .border_color(if won { theme::ONLINE } else { theme::BORDER })
+                .when(won, |d| d.bg(theme::BG_SELECTED))
+                .text_color(if won { theme::TEXT_STRONG } else { theme::TEXT })
+                .flex()
+                .flex_col()
+                .items_center()
+                .text_size(px(11.5))
+                .child(div().w_full().text_center().truncate().child(if r.mine {
+                    "You".to_string()
+                } else {
+                    r.name.clone()
+                }))
+                .child(
+                    div()
+                        .mt(px(1.))
+                        .font_family(theme::MONO_FONT)
+                        .text_color(theme::TEXT_MUTED)
+                        .child(result_line(r, tries)),
+                )
+                .when_some(spoilers.then(|| pips(&r.pattern)).flatten(), |d, grid| {
+                    d.child(grid)
+                })
+        }));
+
+    Some(
+        div()
+            .mt(px(16.))
+            .pt(px(10.))
+            .border_t_1()
+            .border_color(theme::BORDER)
+            .child(section_label("Today's games").mb(px(8.)))
+            .child(cards)
+            .when(!spoilers, |d| {
+                d.child(
+                    div()
+                        .mt(px(7.))
+                        .text_size(px(11.5))
+                        .text_color(theme::TEXT_MUTED)
+                        .child("The squares appear once you have finished your own game."),
+                )
+            }),
+    )
+}
+
 /// `wordleStandings`.
 fn standings(w: &WordleState) -> Div {
     let wrap = div()
@@ -676,17 +561,32 @@ fn standings(w: &WordleState) -> Div {
     }))
 }
 
-/// The scrolling middle of the Wordle dialog: board, status line, keyboard, standings.
+/// The scrolling middle of the Wordle dialog: board, status line, keyboard, today's games,
+/// and all-time standings.
 pub fn render_panel(snap: &AppSnapshot, _window: &mut Window, _cx: &mut App) -> AnyElement {
     let w = &snap.s.wordle;
     let landed = w.board.as_ref().map_or(0, |b| b.rows.len());
     let typed = typed_row(&snap.v, landed);
+    let spoilers = w.board.as_ref().is_some_and(|b| b.done);
+    let retry = w.board.is_none().then(|| {
+        div().mt(px(12.)).child(
+            Btn::new("wdl-retry", "Fetch today's puzzle")
+                .icon(Icon::Tiles)
+                .kind(BtnKind::Primary)
+                .full_width()
+                .on_click(snap.app.listener(|app, _: &ClickEvent, _, _| {
+                    commands::wordle_fetch(app.ui());
+                })),
+        )
+    });
     div()
         .flex()
         .flex_col()
         .child(board(w, typed))
         .children(status(w))
+        .children(retry)
         .children(keyboard(snap, w))
+        .children(today_games(w, spoilers))
         .child(standings(w))
         .into_any_element()
 }

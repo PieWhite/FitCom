@@ -568,7 +568,7 @@ fn krillion_dialog(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> Any
         .overflow_y_scroll()
         .child(krillion::render_panel(snap, window, cx));
     let frame = WindowFrame::new(krillion::dialog_title(&snap.s.krillion))
-        .width(Some(440.))
+        .width(Some(468.))
         .max_h(viewport.height - px(32.))
         .child(panel)
         .foot(vec![close_button(

@@ -346,11 +346,20 @@ impl Dag {
     }
 }
 
+/// Standaardvolume voor de geluidseffecten van Krillion (`0.0..=1.0`).
+pub const STANDAARD_VOLUME: f32 = 0.7;
+
+fn default_volume() -> f32 {
+    STANDAARD_VOLUME
+}
+
 /// De inhoud van `<data>/krillion.json`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct OpSchijf {
     #[serde(default)]
     speler_id: String,
+    #[serde(default = "default_volume")]
+    volume: f32,
     #[serde(default)]
     dagen: BTreeMap<u32, Dag>,
 }
@@ -442,21 +451,23 @@ pub struct Krillion {
     pub correctie_seq: u64,
     /// Er loopt een `/api/submit`-verzoek.
     pub bezig: bool,
+    /// Eigen geluidssterkte voor Krillion-effecten (`0.0..=1.0`), bewaard in `krillion.json`.
+    pub volume: f32,
 }
 
 impl Krillion {
     /// Leest `<data>/krillion.json`. Een onleesbaar bestand is geen fatale fout.
     pub fn nieuw(data_dir: &Path) -> Self {
         let pad = data_dir.join("krillion.json");
-        let (mut speler_id, mut dagen) = match std::fs::read_to_string(&pad) {
+        let (mut speler_id, volume, mut dagen) = match std::fs::read_to_string(&pad) {
             Ok(tekst) => match serde_json::from_str::<OpSchijf>(&tekst) {
-                Ok(s) => (s.speler_id, s.dagen),
+                Ok(s) => (s.speler_id, s.volume.clamp(0.0, 1.0), s.dagen),
                 Err(e) => {
                     tracing::warn!(error = %e, "krillion.json is onleesbaar; opnieuw beginnen");
-                    (String::new(), BTreeMap::new())
+                    (String::new(), STANDAARD_VOLUME, BTreeMap::new())
                 }
             },
-            Err(_) => (String::new(), BTreeMap::new()),
+            Err(_) => (String::new(), STANDAARD_VOLUME, BTreeMap::new()),
         };
 
         let mut gewijzigd = false;
@@ -490,6 +501,7 @@ impl Krillion {
             correctie: None,
             correctie_seq: 0,
             bezig: false,
+            volume,
         };
         if gewijzigd {
             k.bewaar();
@@ -912,9 +924,22 @@ impl Krillion {
         })
     }
 
+    pub fn zet_volume(&mut self, volume: f32) {
+        let v = if volume.is_finite() {
+            volume.clamp(0.0, 1.0)
+        } else {
+            STANDAARD_VOLUME
+        };
+        if (self.volume - v).abs() > 0.0005 {
+            self.volume = v;
+            self.bewaar();
+        }
+    }
+
     fn bewaar(&self) {
         let inhoud = OpSchijf {
             speler_id: self.speler_id.clone(),
+            volume: self.volume,
             dagen: self.dagen.clone(),
         };
         match serde_json::to_string_pretty(&inhoud) {
@@ -1474,6 +1499,31 @@ mod tests {
         );
         assert!(k.wis_invoer);
         assert_eq!(k.bord().unwrap().fase.naam(), "answering");
+
+        let _ = std::fs::remove_dir_all(&map);
+    }
+
+    #[test]
+    fn volume_wordt_begrensd_en_bewaard() {
+        let map =
+            std::env::temp_dir().join(format!("fitcom-krillion-vol-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&map).unwrap();
+
+        let mut k = Krillion::nieuw(&map);
+        assert!((k.volume - STANDAARD_VOLUME).abs() < 1e-4);
+
+        k.zet_volume(1.8);
+        assert!((k.volume - 1.0).abs() < 1e-4);
+
+        k.zet_volume(-0.5);
+        assert!(k.volume.abs() < 1e-4);
+
+        k.zet_volume(f32::NAN);
+        assert!((k.volume - STANDAARD_VOLUME).abs() < 1e-4);
+
+        k.zet_volume(0.35);
+        let opnieuw = Krillion::nieuw(&map);
+        assert!((opnieuw.volume - 0.35).abs() < 1e-4);
 
         let _ = std::fs::remove_dir_all(&map);
     }

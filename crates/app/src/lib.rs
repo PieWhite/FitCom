@@ -15,6 +15,7 @@ pub mod files;
 pub mod gebruik;
 pub mod geluid;
 pub mod krillion;
+pub mod krillion_sfx;
 pub mod muziek;
 pub mod notify;
 pub mod release;

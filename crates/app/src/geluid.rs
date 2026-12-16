@@ -38,7 +38,7 @@ use std::sync::OnceLock;
 
 /// 48 kHz, zoals de rest van de app. Ruim: de hoogste partiaal hieronder zit rond 7 kHz en
 /// dat is een factor drie onder Nyquist, dus er aliast niets.
-const SAMPLERATE: u32 = 48_000;
+pub(crate) const SAMPLERATE: u32 = 48_000;
 
 /// Waar elk geluidje op wordt gezet: niet zijn piek maar zijn *luidheid*, gemeten als in
 /// [`luidheid`]. `0.15` is wat de klassieke set sinds 1.0.0 heeft, dus die verandert hier
@@ -50,7 +50,7 @@ const SAMPLERATE: u32 = 48_000;
 /// kwam bij dezelfde piek 5 tot 9 dB zachter uit dan een staande sinus van 120 ms. Van set
 /// wisselen zou dan voelen alsof de geluidjes bijna weg waren. Zie `docs/ARCHITECTURE.md`,
 /// beslissing 28.
-const DOEL_LUIDHEID: f32 = 0.15;
+pub(crate) const DOEL_LUIDHEID: f32 = 0.15;
 
 /// Harde bovengrens op de piek, ná het normaliseren op luidheid. Een uitdovende klank heeft
 /// een hogere piek nodig om even luid te klinken, en die ruimte is er — dit is er alleen om
@@ -971,7 +971,7 @@ fn luidheid(samples: &[f32]) -> f32 {
 /// Slaat dat plafond aan, dan is het geluidje zachter dan bedoeld en staat er dus een
 /// parameter uit de hand gelopen. Dat mag niet stil gebeuren, dus er is een test die
 /// vastlegt dat geen enkele tabel het plafond raakt.
-fn normaliseer(samples: &mut [f32], doel: f32) {
+pub(crate) fn normaliseer(samples: &mut [f32], doel: f32) {
     let nu = luidheid(samples);
     if nu <= 0.0 {
         return;
@@ -1040,13 +1040,19 @@ impl Geluidset {
 /// afspelen en het scheelt een apparaat dat uit stand-by komt voor niets.
 #[cfg(windows)]
 pub fn speel(set: Geluidset, g: Geluid, volume: f32) {
+    speel_samples(gecachte_samples(set, g), volume, g.naam());
+}
+
+/// Speelt een voorgerekende 48 kHz mono-buffer af via hetzelfde OS-geluidspad als [`speel`].
+#[cfg(windows)]
+pub(crate) fn speel_samples(samples: &[f32], volume: f32, naam: &str) {
     use windows::core::PCWSTR;
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
-    if volume <= 0.0 {
+    if volume <= 0.0 || samples.is_empty() {
         return;
     }
-    let bytes = std::sync::Arc::new(wav(gecachte_samples(set, g), volume));
+    let bytes = std::sync::Arc::new(wav(samples, volume));
     let pointer = bytes.as_ptr();
     onthoud(bytes);
 
@@ -1063,11 +1069,7 @@ pub fn speel(set: Geluidset, g: Geluid, volume: f32) {
         )
     };
     if !ok.as_bool() {
-        tracing::debug!(
-            geluid = g.naam(),
-            set = set.naam(),
-            "geluidje niet afgespeeld"
-        );
+        tracing::debug!(geluid = naam, "geluidje niet afgespeeld");
     }
 }
 
@@ -1111,24 +1113,29 @@ fn onthoud(bytes: std::sync::Arc<Vec<u8>>) {
 /// bestand per volumestand.
 #[cfg(target_os = "macos")]
 pub fn speel(set: Geluidset, g: Geluid, volume: f32) {
-    if volume <= 0.0 {
+    speel_samples(gecachte_samples(set, g), volume, g.naam());
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn speel_samples(samples: &[f32], volume: f32, naam: &str) {
+    if volume <= 0.0 || samples.is_empty() {
         return;
     }
-    let bytes = wav(gecachte_samples(set, g), 1.0);
+    let bytes = wav(samples, 1.0);
     // **De naam komt uit de inhoud, niet uit de gebeurtenis.** Met een vaste naam per
     // gebeurtenis gold "het bestand bestaat" als bewijs dat het het juiste bestand was, en
     // dat is het niet: na een wijziging in een tonentabel blijft de vorige build klinken
     // (dat is precies het soort uur dat je kwijt bent aan "waarom hoor ik mijn wijziging
     // niet"), en een half weggeschreven bestand uit een afgebroken run is niet van een heel
     // bestand te onderscheiden. Met de hash erin kán het bestand alleen kloppen.
-    let naam = format!("fitcom-{}.wav", &blake3::hash(&bytes).to_hex()[..16]);
-    let pad = std::env::temp_dir().join(naam);
+    let bestandsnaam = format!("fitcom-{}.wav", &blake3::hash(&bytes).to_hex()[..16]);
+    let pad = std::env::temp_dir().join(bestandsnaam);
     // Schrijven onder een andere naam en dan hernoemen: hernoemen is atomair, dus een
     // tweede instantie ziet het bestand nooit halfaf.
     if !pad.exists() {
         let deel = pad.with_extension("part");
         if std::fs::write(&deel, &bytes).is_err() || std::fs::rename(&deel, &pad).is_err() {
-            tracing::debug!(geluid = g.naam(), "geluidje niet weg te schrijven");
+            tracing::debug!(geluid = naam, "geluidje niet weg te schrijven");
             let _ = std::fs::remove_file(&deel);
             return;
         }
@@ -1148,7 +1155,7 @@ pub fn speel(set: Geluidset, g: Geluid, volume: f32) {
                 let _ = kind.wait();
             });
         }
-        Err(e) => tracing::debug!(error = %e, geluid = g.naam(), "afplay niet te starten"),
+        Err(e) => tracing::debug!(error = %e, geluid = naam, "afplay niet te starten"),
     }
 }
 

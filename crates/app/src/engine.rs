@@ -260,6 +260,7 @@ pub struct KrillionView {
     pub correctie: Option<String>,
     pub correctie_seq: u64,
     pub bezig: bool,
+    pub volume: f32,
 }
 
 /// Alles wat de UI nodig heeft om zichzelf te tekenen.
@@ -493,10 +494,8 @@ pub enum UiCommand {
     /// Eén gok op het Wordle-raadsel van vandaag. Het woord komt uit het venster; de
     /// motor beoordeelt het, want de oplossing blijft aan deze kant.
     WordleGok(String),
-    /// De kaart van vandaag met de hand in het algemene kanaal zetten, zodat *iedereen* hem
-    /// ziet — de reddingsklep uit het `+`-menu. Haalt het raadsel eerst op als deze pc het
-    /// nog niet heeft, want zonder dat valt er niets aan te kondigen.
-    WordleInChat,
+    /// Wordle: haal het raadsel van vandaag met de hand opnieuw op (zonder kaart in de chat).
+    WordleOphalen,
     /// Krillion: begin aan de duik van vandaag (van `Intro` naar ronde 1).
     KrillionStart,
     /// Krillion: dien een antwoord in voor de huidige vraag. `bool` is `true` als de klok
@@ -506,8 +505,10 @@ pub enum UiCommand {
     KrillionVolgende,
     /// Krillion: de UI meldt dat de antwoordklok op nul staat zonder ingevulde tekst.
     KrillionVerlopen,
-    /// Krillion: de kaart van vandaag met de hand in het algemene kanaal zetten (`+`-menu).
-    KrillionInChat,
+    /// Krillion: haal de duik van vandaag met de hand opnieuw op (zonder kaart in de chat).
+    KrillionOphalen,
+    /// Krillion: eigen geluidsvolume (`0.0..=1.0`), bewaard in `krillion.json`.
+    KrillionVolume(f32),
     /// Clipopname aan of uit, en dat meteen vastleggen in de config.
     ZetClips(bool),
     /// Nú de laatste `venster_sec` seconden als clip wegschrijven. Ook via de globale
@@ -659,9 +660,7 @@ pub fn spawn(
         avatars_van: std::sync::Weak::new(),
         paden_index,
         wordle: Wordle::nieuw(&data_dir),
-        wordle_aankondigen: false,
         krillion: Krillion::nieuw(&data_dir),
-        krillion_aankondigen: false,
         gebruik: Gebruik::nieuw(&data_dir),
         overzicht: Arc::new(gebruik::Overzicht::default()),
         overzicht_van: None,
@@ -771,13 +770,8 @@ struct Engine {
     /// Het raadsel van de dag, de eigen gokken en waar dat op schijf staat.
     /// Zie `crate::wordle`.
     wordle: Wordle,
-    /// Er is op "zet hem in de chat" gedrukt terwijl het raadsel er nog niet was; zodra
-    /// het binnenkomt gaat de kaart alsnog de log in. Zie `wordle_in_chat`.
-    wordle_aankondigen: bool,
     /// De dagelijkse Krillion-duik, eigen voortgang en schijfopslag. Zie `crate::krillion`.
     krillion: Krillion,
-    /// Zelfde wachtstand als `wordle_aankondigen`, voor het `+`-menu van Krillion.
-    krillion_aankondigen: bool,
     /// Gemeten gesprek- en deeltijd per dag, op de eigen schijf. Zie `crate::gebruik`.
     gebruik: Gebruik,
     /// De laatst uitgerekende terugblik. Staat hier en niet in `UiState`: hij verandert
@@ -3234,7 +3228,7 @@ impl Engine {
             UiCommand::NegeerUpdate(versie) => self.updates.negeer(&versie),
             UiCommand::WisUpdateMelding => self.updates.wis_melding(),
             UiCommand::WordleGok(woord) => self.wordle_gok(&woord),
-            UiCommand::WordleInChat => self.wordle_in_chat(),
+            UiCommand::WordleOphalen => self.wordle_ophalen(),
             UiCommand::KrillionStart => {
                 self.krillion.start();
             }
@@ -3250,7 +3244,8 @@ impl Engine {
                     self.meld_krillion_voltooid(v);
                 }
             }
-            UiCommand::KrillionInChat => self.krillion_in_chat(),
+            UiCommand::KrillionOphalen => self.krillion_ophalen(),
+            UiCommand::KrillionVolume(v) => self.krillion.zet_volume(v),
         }
     }
 
@@ -3336,40 +3331,13 @@ impl Engine {
 
     /// Het `+`-menu: zet de kaart van vandaag in het algemene kanaal, voor iedereen.
     ///
-    /// Twee gevallen, en het tweede is waar dit voor bestaat:
-    ///
-    /// - **Het raadsel staat er al.** Dan meteen de op, en klaar.
-    /// - **Het raadsel ontbreekt** (jouw ophaal is mislukt). Dan eerst halen — buiten de
-    ///   kwartierklok om, want daarom druk je erop — en pas aankondigen als hij binnen is.
-    ///   Aankondigen wat we zelf niet hebben zou een kaart zonder nummer opleveren die
-    ///   niemand kan spelen. Lukt het halen niet, dan komt de reden in het venster; de
-    ///   automatische poging blijft stil, deze niet, want hier staat iemand te kijken.
-    ///
-    /// Tweemaal drukken is geen probleem: de log houdt per dag de eerste kaart (invariant
-    /// 6, en `fitcom_store::WordleCardEntry` legt uit hoe).
-    fn wordle_in_chat(&mut self) {
-        match self.wordle.nu_ophalen() {
-            // Niets te halen betekent op deze plek: we hebben hem al.
-            None => self.kondig_wordle_aan(),
-            Some(datum) => {
-                tracing::info!(datum, "wordle handmatig opgevraagd om in de chat te zetten");
-                self.wordle_aankondigen = true;
-                let tx = self.file_tx.clone();
-                tokio::spawn(wordle_taak(datum, true, tx));
-            }
+    /// Haalt het Wordle-raadsel van vandaag handmatig op, buiten de kwartierklok om.
+    fn wordle_ophalen(&mut self) {
+        if let Some(datum) = self.wordle.nu_ophalen() {
+            tracing::info!(datum, "wordle handmatig opgevraagd");
+            let tx = self.file_tx.clone();
+            tokio::spawn(wordle_taak(datum, true, tx));
         }
-    }
-
-    /// De op die de kaart bij iedereen in de tijdlijn zet. Doet niets zonder raadsel — dan
-    /// is er geen dagnummer om mee te sturen.
-    fn kondig_wordle_aan(&mut self) {
-        let dag = self.wordle.huidige_dag();
-        let Some(nummer) = self.wordle.nummer_van(dag) else {
-            return;
-        };
-        tracing::info!(dag, nummer, "wordle-kaart in de chat gezet");
-        let r = self.chat.zet_wordle_kaart(dag, nummer);
-        self.verwerk(r);
     }
 
     /// Bij het starten: staat er een afgerond spel van vandaag op schijf waarvan de uitslag
@@ -3427,25 +3395,12 @@ impl Engine {
         }
     }
 
-    fn krillion_in_chat(&mut self) {
+    fn krillion_ophalen(&mut self) {
         if self.krillion.nu_ophalen() {
-            tracing::info!("krillion handmatig opgevraagd om in de chat te zetten");
-            self.krillion_aankondigen = true;
+            tracing::info!("krillion handmatig opgevraagd");
             let tx = self.file_tx.clone();
             tokio::spawn(krillion_taak(true, tx));
-        } else {
-            self.kondig_krillion_aan();
         }
-    }
-
-    fn kondig_krillion_aan(&mut self) {
-        let dag = self.krillion.huidige_dag();
-        let Some(nummer) = self.krillion.nummer_van(dag) else {
-            return;
-        };
-        tracing::info!(dag, nummer, "krillion-kaart in de chat gezet");
-        let r = self.chat.zet_krillion_kaart(dag, nummer);
-        self.verwerk(r);
     }
 
     fn krillion_inhaalslag(&mut self) {
@@ -3884,17 +3839,12 @@ impl Engine {
                     "wordle van vandaag binnen"
                 );
                 self.wordle.neem_op(raadsel);
-                // Stond de knop uit het +-menu hierop te wachten, dan kan de kaart nu.
-                if std::mem::take(&mut self.wordle_aankondigen) {
-                    self.kondig_wordle_aan();
-                }
             }
             FileEvent::Bereik(b) => {
                 tracing::info!(bereik = %b, "bereikbaarheid gemeten");
                 self.bereik = Some(b);
             }
             FileEvent::WordleMislukt(reden) => {
-                self.wordle_aankondigen = false;
                 self.wordle.fout = Some(reden);
             }
             FileEvent::KrillionGeladen(duik) => {
@@ -3904,12 +3854,8 @@ impl Engine {
                     "krillion van vandaag binnen"
                 );
                 self.krillion.neem_op(duik);
-                if std::mem::take(&mut self.krillion_aankondigen) {
-                    self.kondig_krillion_aan();
-                }
             }
             FileEvent::KrillionMislukt(reden) => {
-                self.krillion_aankondigen = false;
                 self.krillion.fout = Some(reden);
                 self.krillion.fout_seq += 1;
                 self.krillion.wis_invoer = false;
@@ -4314,6 +4260,7 @@ impl Engine {
                 correctie: self.krillion.correctie.clone(),
                 correctie_seq: self.krillion.correctie_seq,
                 bezig: self.krillion.bezig,
+                volume: self.krillion.volume,
             },
             overzicht: self.overzicht.clone(),
             fout: self.fout.clone(),

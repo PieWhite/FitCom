@@ -392,6 +392,8 @@ pub struct ViewState {
     pub wordle_typed: String,
     /// The number of landed rows when `wordle_typed` was last cleared; a change clears it.
     pub wordle_rows: Option<usize>,
+    /// Last non-zero Krillion volume before clicking mute, so unmuting restores it.
+    pub krillion_prev_volume: f32,
     /// Loaded on demand by `AppView::set_settings_tab`; `None` until then.
     pub devices: Option<(Vec<String>, Vec<String>)>,
     pub clip_monitors: Option<Vec<crate::clips::ClipMonitor>>,
@@ -426,6 +428,7 @@ impl Default for ViewState {
             dialog: None,
             wordle_typed: String::new(),
             wordle_rows: None,
+            krillion_prev_volume: crate::krillion::STANDAARD_VOLUME,
             devices: None,
             clip_monitors: None,
             recap: None,

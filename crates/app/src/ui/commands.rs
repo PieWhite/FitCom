@@ -973,11 +973,9 @@ pub fn wordle_guess(ui: &Ui, word: &str) {
     send(ui, UiCommand::WordleGok(word.to_string()));
 }
 
-/// Put today's Wordle card in #general for everyone — the rescue hatch in the + menu, for
-/// when someone's automatic fetch failed and they are drawing no card at all. Fetches the
-/// puzzle first if this machine is the one missing it.
-pub fn post_wordle_card(ui: &Ui) {
-    send(ui, UiCommand::WordleInChat);
+/// Retry fetching today's Wordle puzzle immediately without posting anything to chat.
+pub fn wordle_fetch(ui: &Ui) {
+    send(ui, UiCommand::WordleOphalen);
 }
 
 /// Start today's Krillion dive (moves from intro to round 1 preview).
@@ -1004,10 +1002,14 @@ pub fn krillion_timeout(ui: &Ui) {
     send(ui, UiCommand::KrillionVerlopen);
 }
 
-/// Put today's Krillion card in #general for everyone — the `+` menu rescue hatch, mirroring
-/// `post_wordle_card`.
-pub fn post_krillion_card(ui: &Ui) {
-    send(ui, UiCommand::KrillionInChat);
+/// Retry fetching today's Krillion dive immediately without posting anything to chat.
+pub fn krillion_fetch(ui: &Ui) {
+    send(ui, UiCommand::KrillionOphalen);
+}
+
+/// Set Krillion's own sound-effects volume (`0.0..=1.0`), saved locally in `krillion.json`.
+pub fn krillion_volume(ui: &Ui, volume: f32) {
+    send(ui, UiCommand::KrillionVolume(volume));
 }
 
 /// The close button, and the OS close request (the traffic light, Alt+F4, the Windows

@@ -14,7 +14,7 @@ use super::super::icons::Icon;
 use super::super::state::{OpRef, PeerState, UiState};
 use super::super::theme::{self, c};
 use super::widgets::{self, avatar, face};
-use super::{active_channel, AppHandle, AppSnapshot, Overlay, PaneInit, View, ViewState};
+use super::{active_channel, AppHandle, AppSnapshot, Dialog, Overlay, PaneInit, View, ViewState};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::{Sizable, Size};
 use gpui_kit::{
@@ -460,7 +460,24 @@ impl ComposerPane {
     fn render_plus_menu(&self, snap: &AppSnapshot, cx: &mut Context<Self>) -> AnyElement {
         let app = snap.app.clone();
         let plus = self.plus_bounds.clone();
-        popover("Put in #general".to_string())
+        let w = &snap.s.wordle;
+        let tries = w.tries.max(crate::wordle::POGINGEN);
+        let wdl_note = match &w.board {
+            None => "fetch puzzle".to_string(),
+            Some(b) if b.done && b.won => format!("{}/{tries}", b.rows.len()),
+            Some(b) if b.done => "failed".to_string(),
+            Some(b) if b.rows.is_empty() => "play today's puzzle".to_string(),
+            Some(b) => format!("continue \u{00b7} {}/{tries}", b.rows.len()),
+        };
+        let k = &snap.s.krillion;
+        let max_score = k.max_score.max(crate::krillion::MAX_SCORE);
+        let krl_note = match &k.board {
+            None => "fetch dive".to_string(),
+            Some(b) if b.finished => format!("{}/{max_score}", b.total_score),
+            Some(b) if b.phase == "intro" => "play today's dive".to_string(),
+            Some(b) => format!("continue \u{00b7} {}/{}", b.results.len(), b.total_rounds),
+        };
+        popover("Games".to_string())
             .id("plus-menu")
             // A press anywhere else closes it; the `+` button toggles it itself.
             .on_mouse_down_out(move |event, _, cx| {
@@ -476,35 +493,31 @@ impl ComposerPane {
             .child(
                 widgets::popover_item("plus-wordle", false)
                     .child(Icon::Tiles.size(16.))
-                    .child("Today's Wordle")
-                    .child(item_note("everyone sees it"))
-                    // No board opens: this puts the card in the chat for everyone.
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let Some(snap) = this.app.snapshot(cx) else {
-                            return;
-                        };
+                    .child("Wordle")
+                    .child(item_note(wdl_note))
+                    // Opens Wordle directly without posting a card in chat.
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.app.update(cx, |app, cx| {
-                            app.v_mut().overlay = Overlay::None;
-                            cx.notify();
+                            if app.state().wordle.board.is_none() {
+                                commands::wordle_fetch(app.ui());
+                            }
+                            app.open_dialog(Dialog::Wordle, window, cx);
                         });
-                        commands::post_wordle_card(&snap.ui);
                     })),
             )
             .child(
                 widgets::popover_item("plus-krillion", false)
                     .child(Icon::Dive.size(16.))
-                    .child("Today's Krillion")
-                    .child(item_note("everyone sees it"))
-                    // Same rescue hatch as Wordle: puts the card in #general for everyone.
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let Some(snap) = this.app.snapshot(cx) else {
-                            return;
-                        };
+                    .child("Krillion")
+                    .child(item_note(krl_note))
+                    // Opens Krillion directly without posting a card in chat.
+                    .on_click(cx.listener(|this, _, window, cx| {
                         this.app.update(cx, |app, cx| {
-                            app.v_mut().overlay = Overlay::None;
-                            cx.notify();
+                            if app.state().krillion.board.is_none() {
+                                commands::krillion_fetch(app.ui());
+                            }
+                            app.open_dialog(Dialog::Krillion, window, cx);
                         });
-                        commands::post_krillion_card(&snap.ui);
                     })),
             )
             .into_any_element()
@@ -558,7 +571,7 @@ impl ComposerPane {
                 ),
             )
             .child(
-                composer_btn("composer-plus", Icon::Plus, "Put something in the chat")
+                composer_btn("composer-plus", Icon::Plus, "Daily games")
                     .relative()
                     .child(
                         canvas(move |bounds, _, _| plus_bounds.set(bounds), |_, _, _, _| {})
@@ -883,8 +896,8 @@ fn popover(head: String) -> gpui_kit::Div {
         )
 }
 
-fn item_note(text: &'static str) -> impl IntoElement {
-    div().ml_auto().text_size(px(11.)).child(text)
+fn item_note(text: impl Into<SharedString>) -> impl IntoElement {
+    div().ml_auto().text_size(px(11.)).child(text.into())
 }
 
 // ------------------------------------------------------------------ drop overlay

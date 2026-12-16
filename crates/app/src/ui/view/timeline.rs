@@ -59,9 +59,7 @@ fn item_at(item: &TimelineItem) -> i64 {
     match item {
         TimelineItem::Message { at, .. }
         | TimelineItem::File { at, .. }
-        | TimelineItem::Clip { at, .. }
-        | TimelineItem::Wordle { at, .. }
-        | TimelineItem::Krillion { at, .. } => *at,
+        | TimelineItem::Clip { at, .. } => *at,
     }
 }
 
@@ -104,9 +102,7 @@ pub fn build_rows(
             last_author = None;
         }
         let (author, mentions_you, reply) = match item {
-            TimelineItem::Wordle { .. }
-            | TimelineItem::Krillion { .. }
-            | TimelineItem::Clip { .. } => {
+            TimelineItem::Clip { .. } => {
                 last_author = None;
                 last_at = if at != 0 { at } else { last_at };
                 rows.push(row);
@@ -137,9 +133,7 @@ pub fn build_rows(
 fn item_op(item: &TimelineItem) -> Option<&OpRef> {
     match item {
         TimelineItem::Message { id, .. } | TimelineItem::File { id, .. } => Some(id),
-        TimelineItem::Wordle { .. } | TimelineItem::Krillion { .. } | TimelineItem::Clip { .. } => {
-            None
-        }
+        TimelineItem::Clip { .. } => None,
     }
 }
 
@@ -997,16 +991,13 @@ mod tests {
     }
 
     #[test]
-    fn a_wordle_card_ends_a_group() {
+    fn a_clip_card_ends_a_group() {
         let tl = vec![
             msg("a", 10 * MIN, false, false),
-            TimelineItem::Wordle {
-                day: 20261003,
+            TimelineItem::Clip {
                 at: 11 * MIN,
-                number: None,
-                action: "past".into(),
-                progress: 0,
-                results: Vec::new(),
+                size: 4096,
+                shared: false,
             },
             msg("a", 12 * MIN, false, false),
         ];
