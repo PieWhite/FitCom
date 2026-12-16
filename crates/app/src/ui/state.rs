@@ -14,6 +14,7 @@
 
 use crate::engine::{PeerView, Snapshot};
 use crate::files::{self, DownloadStatus};
+use crate::krillion;
 use crate::tags;
 use crate::updates::UpdateStatus;
 use crate::wordle;
@@ -310,6 +311,23 @@ pub struct WordleScore {
     pub won: bool,
 }
 
+/// One peer's score on one Krillion day, as the card in the log draws it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KrillionScore {
+    pub peer: String,
+    pub name: String,
+    pub avatar: u8,
+    pub mine: bool,
+    /// Total points across the day's prompts (0 to 700; 1 pt = 10 m depth).
+    pub score: u16,
+    /// One tier digit per round (`0` miss .. `6` one in a krillion).
+    pub pattern: String,
+    /// Duration in whole seconds; breaks ties on equal score.
+    pub seconds: Option<u32>,
+    /// Took the point for this day.
+    pub won: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum TimelineItem {
@@ -402,6 +420,20 @@ pub enum TimelineItem {
         progress: u8,
         /// Everyone who played, best score first.
         results: Vec<WordleScore>,
+    },
+    /// Today's Krillion dive card in #general (2026-12-16). Same non-op card design as Wordle.
+    Krillion {
+        day: u32,
+        at: i64,
+        number: Option<u32>,
+        /// `play`, `continue`, `done`, `waiting`, or `past`.
+        action: String,
+        /// Rounds completed on an unfinished dive of today.
+        progress: u8,
+        /// Total rounds in the dive (normally 7).
+        total: u8,
+        /// Everyone who played, highest score first.
+        results: Vec<KrillionScore>,
     },
 }
 
@@ -622,6 +654,73 @@ pub struct WordleState {
     pub tries: u8,
 }
 
+/// One finished round of today's Krillion dive.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KrillionRound {
+    pub prompt: String,
+    pub raw_answer: Option<String>,
+    pub answer: Option<String>,
+    /// Tier code `0..=6` (`krillion::Tier`).
+    pub tier: u8,
+    pub score: u16,
+    pub quip: Option<String>,
+}
+
+/// Today's Krillion dive, as the dialog draws it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KrillionBoard {
+    pub number: u32,
+    pub total_rounds: usize,
+    /// `intro`, `preview`, `answering`, `feedback`, or `done`.
+    pub phase: String,
+    /// Zero-based index of the active round.
+    pub round: usize,
+    /// Fixed UTC-millis deadline for `preview` or `answering`, so the dialog can tick smoothly
+    /// without forcing snapshot pushes from the engine.
+    pub phase_ends_at: Option<i64>,
+    /// Current round's prompt (only for `preview`, `answering`, `feedback`).
+    pub current_prompt: Option<String>,
+    pub results: Vec<KrillionRound>,
+    pub total_score: u16,
+    /// All rounds completed (even while round 7 feedback is still on screen).
+    pub finished: bool,
+    pub seconds: Option<u32>,
+}
+
+/// One line of the Krillion leaderboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KrillionStanding {
+    pub peer: String,
+    pub name: String,
+    pub avatar: u8,
+    pub mine: bool,
+    pub points: u32,
+    pub played: u32,
+    pub avg_score: u32,
+    pub best_score: u16,
+}
+
+/// Today's Krillion dive and the leaderboard over all days.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct KrillionState {
+    pub day: u32,
+    pub board: Option<KrillionBoard>,
+    pub error: Option<String>,
+    #[serde(default)]
+    pub error_seq: u64,
+    #[serde(default)]
+    pub clear_input: bool,
+    #[serde(default)]
+    pub correction: Option<String>,
+    #[serde(default)]
+    pub correction_seq: u64,
+    #[serde(default)]
+    pub submitting: bool,
+    pub standings: Vec<KrillionStanding>,
+    pub rounds: usize,
+    pub max_score: u16,
+}
+
 /// One person's week, for the Recap panel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecapRow {
@@ -643,6 +742,12 @@ pub struct RecapRow {
     pub wordle_points: u32,
     pub wordle_played: u32,
     pub wordle_solved: u32,
+    #[serde(default)]
+    pub krillion_points: u32,
+    #[serde(default)]
+    pub krillion_played: u32,
+    #[serde(default)]
+    pub krillion_avg: u32,
 }
 
 /// The last seven days, fetched with `get_recap` when the panel opens.
@@ -718,6 +823,8 @@ pub struct UiState {
     pub typing: HashMap<String, Vec<String>>,
     pub update: Option<UpdateState>,
     pub wordle: WordleState,
+    #[serde(default)]
+    pub krillion: KrillionState,
     pub error: Option<String>,
     pub app_version: String,
     pub protocol_version: u32,
@@ -1119,6 +1226,7 @@ impl UiState {
                 quality: c.kwaliteit.clone(),
             }),
             wordle: wordle_state(snap, c.me, &hues),
+            krillion: krillion_state(snap, c.me, &hues),
             update: snap.update.as_ref().map(|u| match u {
                 UpdateStatus::Zoeken => UpdateState::Checking,
                 UpdateStatus::Actueel => UpdateState::UpToDate,
@@ -1180,6 +1288,9 @@ pub fn recap_of(snap: &Snapshot, me: PeerId) -> Recap {
                 wordle_points: r.punten,
                 wordle_played: r.gespeeld,
                 wordle_solved: r.opgelost,
+                krillion_points: r.krillion_punten,
+                krillion_played: r.krillion_gespeeld,
+                krillion_avg: r.krillion_gemiddeld,
             })
             .collect(),
     }
@@ -1379,6 +1490,7 @@ pub fn timeline_of(
     // day. An item without a clock (`at == 0`) inherits the last one seen.
     let mut kaarten = if channel == Channel::GENERAL {
         let mut k = wordle_cards(snap, me, &hues);
+        k.extend(krillion_cards(snap, me, &hues));
         if let Some(c) = snap.clips.as_ref().and_then(|c| c.kaart.as_ref()) {
             k.push((
                 c.at,
@@ -1388,8 +1500,8 @@ pub fn timeline_of(
                     shared: c.gedeeld,
                 },
             ));
-            k.sort_by_key(|(op, _)| *op);
         }
+        k.sort_by_key(|(op, _)| *op);
         k.into_iter().peekable()
     } else {
         Vec::new().into_iter().peekable()
@@ -1447,6 +1559,162 @@ fn wordle_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> Word
         standings,
         tries: wordle::POGINGEN,
     }
+}
+
+/// Today's Krillion dive and the leaderboard across all days. Mirrors `wordle_state`.
+fn krillion_state(snap: &Snapshot, me: PeerId, hues: &HashMap<PeerId, u8>) -> KrillionState {
+    let standings = krillion::standen(&snap.timeline.krillion)
+        .into_iter()
+        .map(|st| KrillionStanding {
+            peer: st.peer.to_string(),
+            name: display_name(snap, st.peer, &st.peer.to_string()[..8]),
+            avatar: hues.get(&st.peer).copied().unwrap_or(3),
+            mine: st.peer == me,
+            points: st.punten,
+            played: st.gespeeld,
+            avg_score: st.gemiddeld,
+            best_score: st.beste,
+        })
+        .collect();
+
+    KrillionState {
+        day: snap.krillion.dag,
+        board: snap.krillion.bord.as_ref().map(|b| KrillionBoard {
+            number: b.nummer,
+            total_rounds: b.totaal_ronden,
+            phase: b.fase.naam().to_string(),
+            round: b.ronde,
+            phase_ends_at: b.fase.eindigt_op(),
+            current_prompt: b.huidige_vraag.clone(),
+            results: b
+                .resultaten
+                .iter()
+                .map(|r| KrillionRound {
+                    prompt: r.vraag_tekst.clone(),
+                    raw_answer: r.invoer.clone(),
+                    answer: r.antwoord.clone(),
+                    tier: r.tier as u8,
+                    score: r.score,
+                    quip: r.quip.clone(),
+                })
+                .collect(),
+            total_score: b.totaal_score,
+            finished: b.afgerond,
+            seconds: b.seconden,
+        }),
+        error: snap.krillion.fout.clone(),
+        error_seq: snap.krillion.fout_seq,
+        clear_input: snap.krillion.wis_invoer,
+        correction: snap.krillion.correctie.clone(),
+        correction_seq: snap.krillion.correctie_seq,
+        submitting: snap.krillion.bezig,
+        standings,
+        rounds: krillion::RONDEN,
+        max_score: krillion::MAX_SCORE,
+    }
+}
+
+/// One card per Krillion day, with the time it belongs at. Mirrors `wordle_cards`.
+fn krillion_cards(
+    snap: &Snapshot,
+    me: PeerId,
+    hues: &HashMap<PeerId, u8>,
+) -> Vec<(i64, TimelineItem)> {
+    let per_dag: HashMap<u32, &[fitcom_store::KrillionEntry]> =
+        krillion::per_dag(&snap.timeline.krillion)
+            .into_iter()
+            .filter_map(|groep| groep.first().map(|e| (e.day, groep)))
+            .collect();
+
+    let kaarten = &snap.timeline.krillion_cards;
+
+    let mut dagen: Vec<u32> = snap
+        .krillion
+        .nummers
+        .keys()
+        .copied()
+        .chain(per_dag.keys().copied())
+        .chain(kaarten.keys().copied())
+        .filter(|d| *d <= snap.krillion.dag)
+        .collect();
+    dagen.sort_unstable();
+    dagen.dedup();
+
+    dagen
+        .into_iter()
+        .map(|day| {
+            let groep = per_dag.get(&day).copied().unwrap_or(&[]);
+            let winners = krillion::winnaars(groep);
+            let mut results: Vec<KrillionScore> = groep
+                .iter()
+                .map(|e| KrillionScore {
+                    peer: e.author.to_string(),
+                    name: display_name(snap, e.author, &e.author.to_string()[..8]),
+                    avatar: hues.get(&e.author).copied().unwrap_or(3),
+                    mine: e.author == me,
+                    score: e.score,
+                    pattern: e.pattern.clone(),
+                    seconds: e.seconds,
+                    won: winners.contains(&e.author),
+                })
+                .collect();
+            // Highest score first, then quickest, then peer id for deterministic order.
+            fn sorteersleutel(s: &KrillionScore) -> (std::cmp::Reverse<u16>, u32, &str) {
+                (
+                    std::cmp::Reverse(s.score),
+                    s.seconds.unwrap_or(u32::MAX),
+                    &s.peer,
+                )
+            }
+            results.sort_by(|a, b| sorteersleutel(a).cmp(&sorteersleutel(b)));
+
+            let vandaag = day == snap.krillion.dag;
+            let action = match (vandaag, snap.krillion.bord.as_ref()) {
+                (false, _) => "past",
+                (true, None) => "waiting",
+                (true, Some(b)) if b.afgerond => "done",
+                (true, Some(b)) if b.fase == krillion::Fase::Intro => "play",
+                (true, Some(_)) => "continue",
+            };
+
+            let op_moment = kaarten.get(&day).map_or(krillion::openbaar_op(day), |k| {
+                k.at.max(krillion::openbaar_op(day))
+                    .min(fitcom_store::now_millis().max(krillion::openbaar_op(day)))
+            });
+
+            (
+                op_moment,
+                TimelineItem::Krillion {
+                    day,
+                    at: op_moment,
+                    number: snap
+                        .krillion
+                        .nummers
+                        .get(&day)
+                        .copied()
+                        .or_else(|| kaarten.get(&day).map(|k| k.number).filter(|n| *n != 0)),
+                    action: action.to_string(),
+                    progress: if vandaag {
+                        snap.krillion
+                            .bord
+                            .as_ref()
+                            .map_or(0, |b| b.resultaten.len() as u8)
+                    } else {
+                        0
+                    },
+                    total: if vandaag {
+                        snap.krillion
+                            .bord
+                            .as_ref()
+                            .map_or(krillion::RONDEN as u8, |b| b.totaal_ronden as u8)
+                    } else {
+                        krillion::RONDEN as u8
+                    },
+                    results,
+                },
+            )
+        })
+        .collect()
 }
 
 /// One card per Wordle day, with the time it belongs at. Sorted oldest first.

@@ -133,6 +133,15 @@ pub const WDL_HIT: Rgba = c::GREEN;
 pub const WDL_NEAR: Rgba = c::AMBER;
 pub const WDL_MISS: Rgba = c::HAIRLINE;
 
+/// Krillion rarity tiers, mapped strictly onto the `c` palette.
+pub const KRL_MISS: Rgba = c::HAIRLINE;
+pub const KRL_PLANKTON: Rgba = c::IRON;
+pub const KRL_TOO_CLEVER: Rgba = c::RED;
+pub const KRL_SCHOOLER: Rgba = c::CHROME;
+pub const KRL_RARE: Rgba = c::SKY;
+pub const KRL_DEEP_CUT: Rgba = c::GREEN;
+pub const KRL_KRILLION: Rgba = c::AMBER;
+
 pub const CODE_KEY: Rgba = c::SKY;
 pub const CODE_STR: Rgba = c::BONE;
 pub const CODE_NUM: Rgba = c::CHROME_DIM;

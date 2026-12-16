@@ -29,6 +29,7 @@ pub mod channels;
 pub mod composer;
 pub mod dialogs;
 pub mod format;
+pub mod krillion;
 pub mod markup;
 pub mod members;
 pub mod rail;
@@ -234,6 +235,7 @@ pub enum Dialog {
         actual_size: bool,
     },
     Wordle,
+    Krillion,
 }
 
 /// What "Confirm" does. Every irreversible action of the old `askConfirm` call sites.

@@ -24,7 +24,7 @@
 
 use chrono::{Duration as ChronoDuration, Local, NaiveDate};
 use fitcom_proto::{Op, OpKind, PeerId};
-use fitcom_store::WordleEntry;
+use fitcom_store::{KrillionEntry, WordleEntry};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -175,8 +175,14 @@ impl Gebruik {
     /// Het overzicht over de laatste `dagen` dagen, vandaag meegerekend.
     ///
     /// `ops` zijn alle ops uit de log (rauw, niet de tijdlijn — zie de moduledoc) en
-    /// `wordle` is de al gevouwen uitslagenlijst uit de tijdlijn.
-    pub fn overzicht(&self, ops: &[Op], wordle: &[WordleEntry], dagen: u32) -> Overzicht {
+    /// `wordle` / `krillion` zijn de al gevouwen uitslagenlijsten uit de tijdlijn.
+    pub fn overzicht(
+        &self,
+        ops: &[Op],
+        wordle: &[WordleEntry],
+        krillion: &[KrillionEntry],
+        dagen: u32,
+    ) -> Overzicht {
         let vandaag = vandaag();
         let vanaf_datum = datum(vandaag)
             .map(|d| d - ChronoDuration::days(dagen.saturating_sub(1) as i64))
@@ -230,6 +236,18 @@ impl Gebruik {
             r.opgelost = st.opgelost;
         }
 
+        let recent_krillion: Vec<KrillionEntry> = krillion
+            .iter()
+            .filter(|e| e.day >= vanaf_dag)
+            .cloned()
+            .collect();
+        for st in crate::krillion::standen(&recent_krillion) {
+            let r = regel(&mut regels, st.peer);
+            r.krillion_punten = st.punten;
+            r.krillion_gespeeld = st.gespeeld;
+            r.krillion_gemiddeld = st.gemiddeld;
+        }
+
         let mut regels: Vec<Regel> = regels.into_values().filter(|r| !r.leeg()).collect();
         // Vaste volgorde, zodat het overzicht niet van plek wisselt bij het verversen.
         regels.sort_by(|a, b| {
@@ -258,6 +276,9 @@ pub struct Regel {
     pub punten: u32,
     pub gespeeld: u32,
     pub opgelost: u32,
+    pub krillion_punten: u32,
+    pub krillion_gespeeld: u32,
+    pub krillion_gemiddeld: u32,
 }
 
 impl Regel {
@@ -271,6 +292,9 @@ impl Regel {
             punten: 0,
             gespeeld: 0,
             opgelost: 0,
+            krillion_punten: 0,
+            krillion_gespeeld: 0,
+            krillion_gemiddeld: 0,
         }
     }
 
@@ -282,6 +306,7 @@ impl Regel {
             && self.berichten == 0
             && self.bestanden == 0
             && self.gespeeld == 0
+            && self.krillion_gespeeld == 0
     }
 }
 
@@ -369,7 +394,7 @@ mod tests {
         g.tel(gisteren, Duration::from_secs(30), &[a], &[]);
         g.tel(vandaag_dag, Duration::from_secs(10), &[a], &[a]);
 
-        let o = g.overzicht(&[], &[], VENSTER_DAGEN);
+        let o = g.overzicht(&[], &[], &[], VENSTER_DAGEN);
         assert_eq!(o.regels.len(), 1);
         assert_eq!(o.regels[0].peer, a);
         assert_eq!(
@@ -415,7 +440,7 @@ mod tests {
         g.tel(vandaag(), Duration::from_secs(5), &[stil], &[]);
         g.tel(vandaag(), Duration::from_secs(50), &[luid], &[]);
 
-        let o = g.overzicht(&[], &[], VENSTER_DAGEN);
+        let o = g.overzicht(&[], &[], &[], VENSTER_DAGEN);
         assert_eq!(o.regels[0].peer, luid);
         assert_eq!(o.regels[1].peer, stil);
     }

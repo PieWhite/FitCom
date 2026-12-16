@@ -18,6 +18,7 @@ use crate::config::{self, Config, OverlayConfig, PushToTalkConfig, SoundConfig, 
 use crate::files::{self, DownloadStatus, Files, StartUpload};
 use crate::gebruik::{self, Gebruik};
 use crate::geluid;
+use crate::krillion::{self, Krillion};
 use crate::notify;
 use crate::release::{self, Release};
 use crate::streams::{Actie, DeelOpties, Streams};
@@ -247,6 +248,20 @@ pub struct WordleView {
     pub fout: Option<String>,
 }
 
+/// Krillion, zoals de UI het toont. Zie `crate::krillion` voor de regels.
+#[derive(Debug, Clone, Default)]
+pub struct KrillionView {
+    pub dag: u32,
+    pub bord: Option<krillion::Bord>,
+    pub nummers: HashMap<u32, u32>,
+    pub fout: Option<String>,
+    pub fout_seq: u64,
+    pub wis_invoer: bool,
+    pub correctie: Option<String>,
+    pub correctie_seq: u64,
+    pub bezig: bool,
+}
+
 /// Alles wat de UI nodig heeft om zichzelf te tekenen.
 #[derive(Debug, Clone, Default)]
 pub struct Snapshot {
@@ -324,6 +339,8 @@ pub struct Snapshot {
     pub update: Option<UpdateStatus>,
     /// Het spelletje van de dag en het scorebord (2026-08-20).
     pub wordle: WordleView,
+    /// De dagelijkse Krillion-duik en het scorebord (2026-12-16).
+    pub krillion: KrillionView,
     /// De terugblik over de afgelopen week. Bewust **niet** in `UiState`: hij verandert
     /// elke seconde en zou dan bij elke tik een `state`-event afdwingen. De UI haalt hem
     /// met `get_recap` uit deze momentopname op, net als de tijdlijn.
@@ -480,6 +497,17 @@ pub enum UiCommand {
     /// ziet — de reddingsklep uit het `+`-menu. Haalt het raadsel eerst op als deze pc het
     /// nog niet heeft, want zonder dat valt er niets aan te kondigen.
     WordleInChat,
+    /// Krillion: begin aan de duik van vandaag (van `Intro` naar ronde 1).
+    KrillionStart,
+    /// Krillion: dien een antwoord in voor de huidige vraag. `bool` is `true` als de klok
+    /// op nul sprong (dan geen correctie-preview maar meteen definitief beoordelen).
+    KrillionInzenden(String, bool),
+    /// Krillion: van het feedbackscherm door naar de volgende vraag, of naar het eindoverzicht.
+    KrillionVolgende,
+    /// Krillion: de UI meldt dat de antwoordklok op nul staat zonder ingevulde tekst.
+    KrillionVerlopen,
+    /// Krillion: de kaart van vandaag met de hand in het algemene kanaal zetten (`+`-menu).
+    KrillionInChat,
     /// Clipopname aan of uit, en dat meteen vastleggen in de config.
     ZetClips(bool),
     /// Nú de laatste `venster_sec` seconden als clip wegschrijven. Ook via de globale
@@ -632,6 +660,8 @@ pub fn spawn(
         paden_index,
         wordle: Wordle::nieuw(&data_dir),
         wordle_aankondigen: false,
+        krillion: Krillion::nieuw(&data_dir),
+        krillion_aankondigen: false,
         gebruik: Gebruik::nieuw(&data_dir),
         overzicht: Arc::new(gebruik::Overzicht::default()),
         overzicht_van: None,
@@ -744,6 +774,10 @@ struct Engine {
     /// Er is op "zet hem in de chat" gedrukt terwijl het raadsel er nog niet was; zodra
     /// het binnenkomt gaat de kaart alsnog de log in. Zie `wordle_in_chat`.
     wordle_aankondigen: bool,
+    /// De dagelijkse Krillion-duik, eigen voortgang en schijfopslag. Zie `crate::krillion`.
+    krillion: Krillion,
+    /// Zelfde wachtstand als `wordle_aankondigen`, voor het `+`-menu van Krillion.
+    krillion_aankondigen: bool,
     /// Gemeten gesprek- en deeltijd per dag, op de eigen schijf. Zie `crate::gebruik`.
     gebruik: Gebruik,
     /// De laatst uitgerekende terugblik. Staat hier en niet in `UiState`: hij verandert
@@ -889,6 +923,12 @@ enum FileEvent {
     /// Een *handmatige* poging is misgegaan; de reden hoort in het venster. Een
     /// automatische poging meldt niets — zie `wordle_taak`.
     WordleMislukt(String),
+    /// De Krillion-duik van vandaag is bij krillion.io opgehaald.
+    KrillionGeladen(krillion::Duik),
+    /// Handmatig ophalen van Krillion is mislukt.
+    KrillionMislukt(String),
+    /// Antwoord van `POST https://krillion.io/api/submit` voor een lopende ronde.
+    KrillionIngediend(krillion::InzendingVerzoek, krillion::IndieningUitkomst),
     /// A0: de routerprobe is klaar (`fitcom_net::bereik`).
     Bereik(fitcom_net::bereik::Bereik),
 }
@@ -901,6 +941,7 @@ impl Engine {
         let r = self.chat.zet_naam(&naam);
         self.verwerk(r);
         self.wordle_inhaalslag();
+        self.krillion_inhaalslag();
         if self.cfg.clips.enabled {
             self.zet_clips_motor(true);
         }
@@ -965,6 +1006,7 @@ impl Engine {
                     self.ruim_gestopte_camera_op();
                     self.werk_muziektitel_bij();
                     self.wordle_tick();
+                    self.krillion_tick();
                     self.meet_gebruik();
                     self.meet_activiteit();
                     let cmds = self.streams.verlopen_vragen(Instant::now());
@@ -3193,6 +3235,22 @@ impl Engine {
             UiCommand::WisUpdateMelding => self.updates.wis_melding(),
             UiCommand::WordleGok(woord) => self.wordle_gok(&woord),
             UiCommand::WordleInChat => self.wordle_in_chat(),
+            UiCommand::KrillionStart => {
+                self.krillion.start();
+            }
+            UiCommand::KrillionInzenden(invoer, definitief) => {
+                self.krillion_inzenden(&invoer, definitief);
+            }
+            UiCommand::KrillionVolgende => {
+                self.krillion.volgende();
+            }
+            UiCommand::KrillionVerlopen => {
+                let nu = chrono::Utc::now().timestamp_millis();
+                if let Some(v) = self.krillion.verloop_nu(nu) {
+                    self.meld_krillion_voltooid(v);
+                }
+            }
+            UiCommand::KrillionInChat => self.krillion_in_chat(),
         }
     }
 
@@ -3256,6 +3314,7 @@ impl Engine {
                     let o = self.gebruik.overzicht(
                         &ops,
                         &self.chat.timeline().wordle,
+                        &self.chat.timeline().krillion,
                         gebruik::VENSTER_DAGEN,
                     );
                     self.overzicht = Arc::new(o);
@@ -3322,6 +3381,76 @@ impl Engine {
                 .chat
                 .meld_wordle(dag, pogingen, gewonnen, patroon, seconden);
             self.verwerk(r);
+        }
+    }
+
+    // -- krillion (2026-12-16) ---------------------------------------------
+
+    fn meld_krillion_voltooid(&mut self, v: krillion::Voltooid) {
+        tracing::info!(
+            dag = v.dag,
+            score = v.score,
+            seconden = ?v.seconden,
+            "krillion afgerond"
+        );
+        let r = self
+            .chat
+            .meld_krillion(v.dag, v.score, v.patroon, v.seconden);
+        self.verwerk(r);
+    }
+
+    fn krillion_inzenden(&mut self, invoer: &str, definitief: bool) {
+        if self.krillion.bezig {
+            return;
+        }
+        match self.krillion.bereid_inzending(invoer, definitief) {
+            Ok(verzoek) => {
+                let tx = self.file_tx.clone();
+                tokio::spawn(krillion_indien_taak(verzoek, tx));
+            }
+            Err(reden) => {
+                self.krillion.fout = Some(reden.to_string());
+                self.krillion.fout_seq += 1;
+                self.krillion.wis_invoer = false;
+            }
+        }
+    }
+
+    fn krillion_tick(&mut self) {
+        let nu = chrono::Utc::now().timestamp_millis();
+        if let Some(v) = self.krillion.tik(nu) {
+            self.meld_krillion_voltooid(v);
+        }
+        if self.krillion.moet_ophalen() {
+            let tx = self.file_tx.clone();
+            tokio::spawn(krillion_taak(false, tx));
+        }
+    }
+
+    fn krillion_in_chat(&mut self) {
+        if self.krillion.nu_ophalen() {
+            tracing::info!("krillion handmatig opgevraagd om in de chat te zetten");
+            self.krillion_aankondigen = true;
+            let tx = self.file_tx.clone();
+            tokio::spawn(krillion_taak(true, tx));
+        } else {
+            self.kondig_krillion_aan();
+        }
+    }
+
+    fn kondig_krillion_aan(&mut self) {
+        let dag = self.krillion.huidige_dag();
+        let Some(nummer) = self.krillion.nummer_van(dag) else {
+            return;
+        };
+        tracing::info!(dag, nummer, "krillion-kaart in de chat gezet");
+        let r = self.chat.zet_krillion_kaart(dag, nummer);
+        self.verwerk(r);
+    }
+
+    fn krillion_inhaalslag(&mut self) {
+        if let Some(v) = self.krillion.te_melden() {
+            self.meld_krillion_voltooid(v);
         }
     }
 
@@ -3768,6 +3897,34 @@ impl Engine {
                 self.wordle_aankondigen = false;
                 self.wordle.fout = Some(reden);
             }
+            FileEvent::KrillionGeladen(duik) => {
+                tracing::info!(
+                    dag = duik.dag,
+                    nummer = duik.nummer,
+                    "krillion van vandaag binnen"
+                );
+                self.krillion.neem_op(duik);
+                if std::mem::take(&mut self.krillion_aankondigen) {
+                    self.kondig_krillion_aan();
+                }
+            }
+            FileEvent::KrillionMislukt(reden) => {
+                self.krillion_aankondigen = false;
+                self.krillion.fout = Some(reden);
+                self.krillion.fout_seq += 1;
+                self.krillion.wis_invoer = false;
+            }
+            FileEvent::KrillionIngediend(verzoek, uitkomst) => {
+                let nu = chrono::Utc::now().timestamp_millis();
+                match self.krillion.verwerk_inzending(&verzoek, uitkomst, nu) {
+                    krillion::InzendingGevolg::Verder => {}
+                    krillion::InzendingGevolg::Klaar(v) => self.meld_krillion_voltooid(v),
+                    krillion::InzendingGevolg::Verlopen => {
+                        let tx = self.file_tx.clone();
+                        tokio::spawn(krillion_taak(true, tx));
+                    }
+                }
+            }
         }
     }
 
@@ -4146,6 +4303,17 @@ impl Engine {
                 bord: self.wordle.bord(),
                 nummers: self.wordle.bekende_dagen().collect(),
                 fout: self.wordle.fout.clone(),
+            },
+            krillion: KrillionView {
+                dag: self.krillion.huidige_dag(),
+                bord: self.krillion.bord(),
+                nummers: self.krillion.bekende_dagen().collect(),
+                fout: self.krillion.fout.clone(),
+                fout_seq: self.krillion.fout_seq,
+                wis_invoer: self.krillion.wis_invoer,
+                correctie: self.krillion.correctie.clone(),
+                correctie_seq: self.krillion.correctie_seq,
+                bezig: self.krillion.bezig,
             },
             overzicht: self.overzicht.clone(),
             fout: self.fout.clone(),
@@ -4743,6 +4911,42 @@ async fn wordle_taak(datum: String, handmatig: bool, events: mpsc::Sender<FileEv
             .send(FileEvent::WordleMislukt(reden.to_string()))
             .await;
     }
+}
+
+async fn krillion_taak(handmatig: bool, events: mpsc::Sender<FileEvent>) {
+    let uitkomst = tokio::task::spawn_blocking(krillion::haal_op).await;
+    let reden = match uitkomst {
+        Ok(Ok(duik)) => {
+            let _ = events.send(FileEvent::KrillionGeladen(duik)).await;
+            return;
+        }
+        Ok(Err(e)) => {
+            tracing::debug!(error = %format!("{e:#}"), "geen krillion van vandaag");
+            "Today's dive could not be fetched. Is there internet?"
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "de krillion-taak liep vast");
+            "Fetching today's dive went wrong."
+        }
+    };
+    if handmatig {
+        let _ = events
+            .send(FileEvent::KrillionMislukt(reden.to_string()))
+            .await;
+    }
+}
+
+async fn krillion_indien_taak(
+    verzoek: krillion::InzendingVerzoek,
+    events: mpsc::Sender<FileEvent>,
+) {
+    let v = verzoek.clone();
+    let uitkomst = tokio::task::spawn_blocking(move || krillion::dien_in(&v))
+        .await
+        .unwrap_or(krillion::IndieningUitkomst::NetwerkFout);
+    let _ = events
+        .send(FileEvent::KrillionIngediend(verzoek, uitkomst))
+        .await;
 }
 
 async fn update_check_taak(

@@ -38,7 +38,9 @@ use fitcom_proto::{Channel, Op, OpKind, PeerId, VersionVector};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::Path;
 
-pub use timeline::{FileEntry, Message, Timeline, WordleCardEntry, WordleEntry};
+pub use timeline::{
+    FileEntry, KrillionCardEntry, KrillionEntry, Message, Timeline, WordleCardEntry, WordleEntry,
+};
 
 // Doorgeven zodat de app niet ook nog een directe afhankelijkheid op `proto` nodig heeft
 // voor de types die overal in de chat-code voorkomen.
@@ -954,6 +956,29 @@ pub fn wordle_result(
 /// `fitcom_store::WordleCardEntry`.
 pub fn wordle_card(day: u32, number: u32) -> OpKind {
     OpKind::WordleCard { day, number }
+}
+
+/// De uitslag van één Krillion-dag vastleggen. `day` is de datum van de duik als `YYYYMMDD`;
+/// `seconds` is de speelduur en breekt een gelijkspel op `score`.
+pub fn krillion_result(
+    day: u32,
+    score: u16,
+    pattern: impl Into<String>,
+    seconds: Option<u32>,
+) -> OpKind {
+    OpKind::KrillionResult {
+        day,
+        score,
+        pattern: pattern.into(),
+        seconds,
+    }
+}
+
+/// De kaart van één Krillion-dag met de hand in het algemene kanaal zetten (2026-12-16).
+/// `number` mag `0` zijn als deze pc het dagnummer niet kent; zie
+/// `fitcom_store::KrillionCardEntry`.
+pub fn krillion_card(day: u32, number: u32) -> OpKind {
+    OpKind::KrillionCard { day, number }
 }
 
 /// Een bestand aanbieden. De op zelf is de identificatie van de overdracht — zie

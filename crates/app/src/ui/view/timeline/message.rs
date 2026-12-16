@@ -6,7 +6,7 @@ use super::super::super::state::{OpRef, PeerState, ReactionState, TimelineItem};
 use super::super::super::theme::{self, c};
 use super::super::super::Ui;
 use super::super::widgets::{avatar, face, tooltip, tracked};
-use super::super::{commands, format, markup, wordle, Dialog, ReplyTo};
+use super::super::{commands, format, krillion, markup, wordle, Dialog, ReplyTo};
 use super::{attachment, Row, RowCtx};
 use gpui_kit::{
     div, prelude::FluentBuilder, px, relative, AnyElement, App, ClickEvent, ClipboardItem, Div,
@@ -56,6 +56,19 @@ pub(super) fn render_row(ctx: &RowCtx, ix: usize, window: &mut Window, cx: &mut 
                         .w_full()
                         .max_w(px(440.))
                         .child(wordle::render_card(&ctx.snap, item, window, cx)),
+                )
+                .into_any_element(),
+            TimelineItem::Krillion { .. } => div()
+                .w_full()
+                .flex()
+                .justify_center()
+                .mt(px(6.))
+                .mb(px(2.))
+                .child(
+                    div()
+                        .w_full()
+                        .max_w(px(440.))
+                        .child(krillion::render_card(&ctx.snap, item, window, cx)),
                 )
                 .into_any_element(),
             TimelineItem::Clip { .. } => div()
@@ -169,7 +182,9 @@ fn render_message(
             mine,
             ..
         } => (id, author, author_name, *avatar, *mine, false, false),
-        TimelineItem::Wordle { .. } | TimelineItem::Clip { .. } => return div().into_any_element(),
+        TimelineItem::Wordle { .. } | TimelineItem::Krillion { .. } | TimelineItem::Clip { .. } => {
+            return div().into_any_element()
+        }
     };
     let key = op_key(id);
     let who = who(ctx, author, author_name, avatar_no, mine);
@@ -421,7 +436,9 @@ fn content(
             out
         }
         TimelineItem::File { .. } => vec![attachment::render_file(ctx, item, key)],
-        TimelineItem::Wordle { .. } | TimelineItem::Clip { .. } => Vec::new(),
+        TimelineItem::Wordle { .. } | TimelineItem::Krillion { .. } | TimelineItem::Clip { .. } => {
+            Vec::new()
+        }
     }
 }
 
@@ -604,7 +621,9 @@ fn actions(ctx: &RowCtx, ix: usize, item: &TimelineItem, key: &SharedString) -> 
             author_name,
             ..
         } => (id, *mine, None, author_name.clone()),
-        TimelineItem::Wordle { .. } | TimelineItem::Clip { .. } => return div().into_any_element(),
+        TimelineItem::Wordle { .. } | TimelineItem::Krillion { .. } | TimelineItem::Clip { .. } => {
+            return div().into_any_element()
+        }
     };
     let button = |name: &str| {
         div()

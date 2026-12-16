@@ -32,6 +32,17 @@ pub(super) fn recap_line(r: &RecapRow) -> String {
         }
         bits.push(wordle);
     }
+    if r.krillion_played > 0 {
+        let mut krillion = format!(
+            "Krillion {} (avg {})",
+            plural(r.krillion_played, "dive", "dives"),
+            r.krillion_avg
+        );
+        if r.krillion_points > 0 {
+            krillion += &format!(", {}", plural(r.krillion_points, "point", "points"));
+        }
+        bits.push(krillion);
+    }
     bits.join(" \u{b7} ")
 }
 
@@ -176,6 +187,9 @@ mod tests {
             wordle_points: 0,
             wordle_played: 0,
             wordle_solved: 0,
+            krillion_points: 0,
+            krillion_played: 0,
+            krillion_avg: 0,
         }
     }
 
@@ -212,5 +226,13 @@ mod tests {
             ..row()
         };
         assert_eq!(recap_line(&one), "Wordle 4/4, 1 point");
+
+        let krl = RecapRow {
+            krillion_played: 3,
+            krillion_avg: 415,
+            krillion_points: 2,
+            ..row()
+        };
+        assert_eq!(recap_line(&krl), "Krillion 3 dives (avg 415), 2 points");
     }
 }

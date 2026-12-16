@@ -33,8 +33,9 @@ Inspect and redact before sharing. Debug logging exposes more detail.
 | GitHub release hosting/CDN | Windows updates | IP, time, application user agent |
 | YouTube oEmbed and `i.ytimg.com` | Link titles/thumbnails | IP and video ID |
 | `nytimes.com` | Daily Wordle puzzle | IP and requested date |
+| `krillion.io` | Daily Krillion prompts and answer grading | IP, random local player/run ID, and submitted answers |
 
-The app sends no personal GitHub token or NYT API key. External previews and puzzles
+The app sends no personal GitHub token, NYT API key, or Krillion account. External previews and puzzles
 are additional connections beyond peer traffic; failures do not prevent core chat
 or voice. Availability can change independently. FitCom adds no analytics or crash
 report uploads. Links and optional system integrations can invoke other apps.

@@ -31,6 +31,10 @@ pub const MAX_NAAM_LEN: usize = 64;
 /// Het uitslagpatroon van een Wordle-dag: zes rijen van vijf tekens, geen scheidingsteken.
 /// Zie `OpKind::WordleResult`.
 pub const MAX_WORDLE_PATROON_LEN: usize = 30;
+/// Het uitslagpatroon van een Krillion-dag: één cijfer (`0`..=`6`) per ronde, zonder
+/// scheidingsteken. Normaal zeven rondes; 16 laat ruimte voor een langere special.
+/// Zie `OpKind::KrillionResult`.
+pub const MAX_KRILLION_PATROON_LEN: usize = 16;
 /// Eén reactie-emoji. Een emoji is hooguit een paar UTF-16-eenheden, maar een
 /// ZWJ-reeks met huidtinten komt ruim uit onder 32 bytes; alles daarboven is geen
 /// emoji meer maar een aanval op de frameruimte (B-43).
@@ -328,6 +332,23 @@ op_kinds! {
     // protocolbump: een oudere peer bewaart en verspreidt hem zonder hem te tonen. Bewust
     // niet in 12-19, die reeks is gereserveerd.
     33 => Pin { target: OpId, remove: bool },
+    // De uitslag van één Krillion-dag (2026-12-16). Additief toegevoegd, geen protocolbump:
+    // een oudere peer slaat hem op en stuurt hem door zonder hem te begrijpen.
+    //
+    // `day` is de datum van de dagelijkse duik (`YYYYMMDD`) uit `krillion.io/api/today`.
+    // `score` is het totaal aantal punten (0 t/m 700; elke punt is 10 meter diepte).
+    // `pattern` is het gedeelde tier-patroon: één cijfer per ronde (`0` mis, `1` plankton,
+    // `2` too clever, `3` schooler, `4` rare, `5` deep cut, `6` one in a krillion). De
+    // antwoorden zelf reizen nooit mee, zodat ze de duik niet verklappen aan wie nog moet
+    // spelen — precies zoals bij Wordle.
+    // `seconds` is de speelduur van start tot einde in hele seconden; breekt een gelijkspel
+    // op `score`. Per (auteur, dag) wint de *eerste* op, zie `fitcom_store::timeline`.
+    34 => KrillionResult { day: u32, score: u16, pattern: String, seconds: Option<u32> },
+    // "Zet de Krillion-kaart van deze dag in het algemene kanaal" (2026-12-16). Zelfde
+    // handmatige reddingsklep achter het +-menu en dezelfde eerste-schrijver-wint-vouwregel
+    // als `WordleCard`. Draagt alleen de dag en het dagnummer (`dayNumber`), nooit vragen of
+    // antwoorden.
+    35 => KrillionCard { day: u32, number: u32 },
     // Nieuwe soorten toevoegen kost geen migratie — dat is het hele punt van deze opzet.
 }
 
@@ -362,6 +383,10 @@ impl OpKind {
             }
             Self::SetAvatar { .. } => Ok(()),
             Self::Pin { .. } => Ok(()),
+            Self::KrillionResult { pattern, .. } => {
+                grens("krillion-patroon", pattern, MAX_KRILLION_PATROON_LEN)
+            }
+            Self::KrillionCard { .. } => Ok(()),
         }
     }
 }
@@ -523,6 +548,16 @@ mod tests {
                 solved: true,
                 pattern: "000100120102201222222".into(),
                 seconds: Some(97),
+            },
+            OpKind::KrillionResult {
+                day: 20_261_216,
+                score: 415,
+                pattern: "1345620".into(),
+                seconds: Some(112),
+            },
+            OpKind::KrillionCard {
+                day: 20_261_216,
+                number: 154,
             },
             OpKind::SetAvatar {
                 image: serde_bytes::ByteBuf::from(vec![0xff, 0xd8, 0xff, 0x00, 0x80]),
@@ -793,6 +828,15 @@ mod tests {
                     seconds: None,
                 },
                 "wordle-patroon",
+            ),
+            (
+                OpKind::KrillionResult {
+                    day: 20_261_216,
+                    score: 700,
+                    pattern: "6".repeat(MAX_KRILLION_PATROON_LEN + 1),
+                    seconds: Some(60),
+                },
+                "krillion-patroon",
             ),
             (
                 OpKind::SetAvatar {

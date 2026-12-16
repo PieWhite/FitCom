@@ -16,6 +16,7 @@ use super::super::commands::SourceOption;
 use super::super::icons::Icon;
 use super::super::state::OpRef;
 use super::super::theme::{self, c};
+use super::krillion;
 use super::settings::controls::switch;
 use super::widgets::{modal_layer, BackdropHandler, Btn, BtnKind, WindowFrame};
 use super::wordle::{self, WordleKey};
@@ -63,6 +64,7 @@ pub fn render_dialog(
             actual_size,
         } => lightbox(snap, src, name, op.as_ref(), *actual_size, window, cx),
         Dialog::Wordle => wordle_dialog(snap, window, cx),
+        Dialog::Krillion => krillion_dialog(snap, window, cx),
     }
 }
 
@@ -549,6 +551,37 @@ fn wordle_dialog(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> AnyEl
                 wordle::press(app, key, cx);
             }
         }))
+        .into_any_element()
+}
+
+// ------------------------------------------------------------------ krillion
+
+/// Today's Krillion dive: same scrolling WindowFrame pattern as Wordle, wide enough for
+/// full trivia prompts and the 7-round summary.
+fn krillion_dialog(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
+    let viewport = window.viewport_size();
+    let panel = div()
+        .id("krillion-panel")
+        .px(px(16.))
+        .pt(px(14.))
+        .min_h_0()
+        .overflow_y_scroll()
+        .child(krillion::render_panel(snap, window, cx));
+    let frame = WindowFrame::new(krillion::dialog_title(&snap.s.krillion))
+        .width(Some(440.))
+        .max_h(viewport.height - px(32.))
+        .child(panel)
+        .foot(vec![close_button(
+            snap,
+            "krillion-close",
+            "Close",
+            BtnKind::Primary,
+        )]);
+    modal_layer(frame, &snap.dialog_focus, None)
+        .on_key_down(
+            snap.app
+                .listener(|app, ev: &KeyDownEvent, _, cx| krillion::handle_key_down(app, ev, cx)),
+        )
         .into_any_element()
 }
 

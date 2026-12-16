@@ -14,6 +14,7 @@ pub mod engine;
 pub mod files;
 pub mod gebruik;
 pub mod geluid;
+pub mod krillion;
 pub mod muziek;
 pub mod notify;
 pub mod release;

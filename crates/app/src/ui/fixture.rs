@@ -338,6 +338,7 @@ impl DebugView {
                         })),
                         _ => match value {
                             "wordle" => Some(DebugDialog::Ready(Dialog::Wordle)),
+                            "krillion" => Some(DebugDialog::Ready(Dialog::Krillion)),
                             "picker" => Some(DebugDialog::Picker),
                             "update" => Some(DebugDialog::Update),
                             "wipe" => Some(DebugDialog::Wipe),

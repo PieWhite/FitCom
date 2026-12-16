@@ -35,7 +35,7 @@ through authenticated connections. No hosted signaling, STUN, or TURN relay is
 provided. Port mapping does not guarantee reachability through CGNAT.
 
 External HTTPS requests also support release checks, YouTube previews, and daily
-Wordle puzzles. These are documented in [privacy](PRIVACY.md); the application is
+Wordle and Krillion games. These are documented in [privacy](PRIVACY.md); the application is
 not completely disconnected from third-party services.
 
 ## Platforms and compatibility

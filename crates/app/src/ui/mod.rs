@@ -179,6 +179,10 @@ impl Ui {
         if let Some(bord) = &snap.wordle.bord {
             (bord.rijen.len(), bord.klaar).hash(&mut hasher);
         }
+        snap.krillion.dag.hash(&mut hasher);
+        if let Some(bord) = &snap.krillion.bord {
+            (bord.resultaten.len(), bord.afgerond, bord.fase.tag()).hash(&mut hasher);
+        }
         let vingerafdruk = hasher.finish();
 
         let mut last = self

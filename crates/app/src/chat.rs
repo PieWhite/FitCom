@@ -286,6 +286,39 @@ impl Chat {
         self.eigen_op(Channel::GENERAL, fitcom_store::wordle_card(dag, nummer))
     }
 
+    /// Legt de uitslag van een Krillion-dag vast in de oplog. Altijd op het algemene
+    /// kanaal, en idempotent net als `meld_wordle`.
+    pub fn meld_krillion(
+        &mut self,
+        dag: u32,
+        score: u16,
+        patroon: String,
+        seconden: Option<u32>,
+    ) -> Result<Vec<MeshCommand>> {
+        let me = self.me();
+        if self
+            .timeline
+            .krillion
+            .iter()
+            .any(|e| e.author == me && e.day == dag)
+        {
+            return Ok(Vec::new());
+        }
+        self.eigen_op(
+            Channel::GENERAL,
+            fitcom_store::krillion_result(dag, score, patroon, seconden),
+        )
+    }
+
+    /// De kaart van een Krillion-dag met de hand in het algemene kanaal zetten (2026-12-16).
+    /// Idempotent net als `zet_wordle_kaart`.
+    pub fn zet_krillion_kaart(&mut self, dag: u32, nummer: u32) -> Result<Vec<MeshCommand>> {
+        if self.timeline.krillion_cards.contains_key(&dag) {
+            return Ok(Vec::new());
+        }
+        self.eigen_op(Channel::GENERAL, fitcom_store::krillion_card(dag, nummer))
+    }
+
     /// Legt een bestandsaanbod vast in de oplog, precies zoals een bericht — dat is het
     /// hele punt van de generieke oplog. Levert de `OpId` op die de overdracht zelf
     /// identificeert, zodat de motor kan onthouden waar het originele bestand staat.

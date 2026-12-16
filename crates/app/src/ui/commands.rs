@@ -980,6 +980,36 @@ pub fn post_wordle_card(ui: &Ui) {
     send(ui, UiCommand::WordleInChat);
 }
 
+/// Start today's Krillion dive (moves from intro to round 1 preview).
+pub fn krillion_start(ui: &Ui) {
+    send(ui, UiCommand::KrillionStart);
+}
+
+/// Submit an answer for the active Krillion prompt. `final_attempt` is true when the
+/// countdown reached zero with text in the box.
+pub fn krillion_submit(ui: &Ui, answer: &str, final_attempt: bool) {
+    send(
+        ui,
+        UiCommand::KrillionInzenden(answer.to_string(), final_attempt),
+    );
+}
+
+/// Advance from round feedback to the next prompt (or to the final summary after round 7).
+pub fn krillion_next(ui: &Ui) {
+    send(ui, UiCommand::KrillionVolgende);
+}
+
+/// Notify the engine that the answer countdown hit zero with an empty input field.
+pub fn krillion_timeout(ui: &Ui) {
+    send(ui, UiCommand::KrillionVerlopen);
+}
+
+/// Put today's Krillion card in #general for everyone — the `+` menu rescue hatch, mirroring
+/// `post_wordle_card`.
+pub fn post_krillion_card(ui: &Ui) {
+    send(ui, UiCommand::KrillionInChat);
+}
+
 /// The close button, and the OS close request (the traffic light, Alt+F4, the Windows
 /// caption button) all land here. With `minimize_to_tray` on (the default) it hides the
 /// window and leaves the engine running, because the state this app has to be good at is

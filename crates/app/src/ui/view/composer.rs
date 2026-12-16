@@ -490,6 +490,23 @@ impl ComposerPane {
                         commands::post_wordle_card(&snap.ui);
                     })),
             )
+            .child(
+                widgets::popover_item("plus-krillion", false)
+                    .child(Icon::Dive.size(16.))
+                    .child("Today's Krillion")
+                    .child(item_note("everyone sees it"))
+                    // Same rescue hatch as Wordle: puts the card in #general for everyone.
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let Some(snap) = this.app.snapshot(cx) else {
+                            return;
+                        };
+                        this.app.update(cx, |app, cx| {
+                            app.v_mut().overlay = Overlay::None;
+                            cx.notify();
+                        });
+                        commands::post_krillion_card(&snap.ui);
+                    })),
+            )
             .into_any_element()
     }
 

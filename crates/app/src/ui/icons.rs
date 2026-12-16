@@ -79,6 +79,8 @@ icons! {
     Open => "open",
     Play => "play",
     Tiles => "tiles",
+    /// Krillion daily dive card and dialog.
+    Dive => "dive",
     Music => "music",
     /// The Spotify button while it is sent to the call: the next click stops.
     MusicOff => "music-off",

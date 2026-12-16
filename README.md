@@ -74,9 +74,9 @@ peers sync with each other whenever they reconnect.
 ### 📁 Files
 - **Drag, drop or paste** files into chat. The offer syncs to everyone like a message, and peers download the bytes directly from you.
 
-### 🟩 Daily Wordle and 📊 Recap
-- Play **today's Wordle** together inside the app, with result cards in chat and a scoreboard covering every day, solo days included.
-- **Recap**: a weekly look at time in calls, time sharing, messages, files and Wordle points for each peer, counted on your own machine.
+### 🟩 Daily Wordle, Krillion and 📊 Recap
+- Play **today's Wordle** and **today's Krillion** together inside the app, with result cards in chat and a scoreboard covering every day, solo days included.
+- **Recap**: a weekly look at time in calls, time sharing, messages, files, Wordle and Krillion points for each peer, counted on your own machine.
 
 ### ⚙️ Little things that matter
 - **Invite codes** (`fitcom1:…`), with automatic router port mapping (UPnP / PCP / NAT-PMP).

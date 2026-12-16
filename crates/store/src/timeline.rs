@@ -111,6 +111,36 @@ pub struct WordleCardEntry {
     pub at: i64,
 }
 
+/// De uitslag van één peer op één Krillion-dag (2026-12-16).
+///
+/// Zelfde onveranderlijke eerste-schrijver-wint-regel als [`WordleEntry`]: per
+/// `(auteur, dag)` wint de **eerste** op op `(lamport, seq)`, zodat een uitslag niet meer
+/// bij te stellen is zodra je die van de anderen gezien hebt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KrillionEntry {
+    /// De datum van de duik als `YYYYMMDD` — zie `OpKind::KrillionResult`.
+    pub day: u32,
+    pub author: PeerId,
+    /// Totaalscore over de zeven rondes (0 t/m 700; 1 punt = 10 meter diepte).
+    pub score: u16,
+    /// Eén cijfer per ronde (`0` mis t/m `6` one in a krillion). De antwoorden zelf staan er
+    /// nooit in.
+    pub pattern: String,
+    /// Speelduur in hele seconden, van start tot einde. Breekt een gelijkspel op `score`.
+    pub seconds: Option<u32>,
+}
+
+/// Een handmatig in de chat gezette Krillion-kaart (2026-12-16). Zie `OpKind::KrillionCard`.
+///
+/// Zelfde eerste-schrijver-wint-regel over alle auteurs heen op `(lamport, author)` als
+/// [`WordleCardEntry`], en alleen uit het algemene kanaal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KrillionCardEntry {
+    pub day: u32,
+    pub number: u32,
+    pub at: i64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Timeline {
     /// Op weergavevolgorde: `(lamport, author)`.
@@ -130,6 +160,10 @@ pub struct Timeline {
     /// Dagen die iemand met de hand in de chat gezet heeft, hoogstens één per dag. Een map
     /// en geen `Vec`: de tekenlaag zoekt hier per dag in op.
     pub wordle_cards: HashMap<u32, WordleCardEntry>,
+    /// Alle bekende Krillion-uitslagen, op `(dag, auteur)` gesorteerd net als `wordle`.
+    pub krillion: Vec<KrillionEntry>,
+    /// Krillion-dagen die iemand met de hand in de chat gezet heeft, hoogstens één per dag.
+    pub krillion_cards: HashMap<u32, KrillionCardEntry>,
     /// Subkanalen onder het algemene kanaal en hun huidige titel (fase 9). Bestaan en
     /// titel komen allebei uit `OpKind::SetTopicTitle` — geen apart "aangemaakt"-bericht,
     /// precies zoals een bijnaam geen apart "peer bestaat"-bericht nodig heeft.
@@ -199,6 +233,8 @@ pub fn build(ops: &[Op]) -> Timeline {
     // dat zou een stabiele sortering de uitkomst van de aankomstvolgorde laten afhangen.
     let mut wordle: HashMap<(PeerId, u32), ((u64, u64), WordleEntry)> = HashMap::new();
     let mut wordle_cards: HashMap<u32, ((u64, PeerId), WordleCardEntry)> = HashMap::new();
+    let mut krillion: HashMap<(PeerId, u32), ((u64, u64), KrillionEntry)> = HashMap::new();
+    let mut krillion_cards: HashMap<u32, ((u64, PeerId), KrillionCardEntry)> = HashMap::new();
     // Reacties: laatste-schrijver-wins per (doel, emoji, auteur) op `(lamport, author)`,
     // precies zoals Edit/Delete. De bool zegt of de reactie er op het eind nog staat.
     let mut reacties: HashMap<(OpId, String, PeerId), ReactieStem> = HashMap::new();
@@ -403,6 +439,45 @@ pub fn build(ops: &[Op]) -> Timeline {
                     }
                 }
             }
+            OpKind::KrillionResult {
+                day,
+                score,
+                pattern,
+                seconds,
+            } => {
+                let k = (op.lamport, op.seq);
+                let entry = KrillionEntry {
+                    day,
+                    author: op.author,
+                    score,
+                    pattern,
+                    seconds,
+                };
+                match krillion.get(&(op.author, day)) {
+                    Some((prev, _)) if *prev <= k => {}
+                    _ => {
+                        krillion.insert((op.author, day), (k, entry));
+                    }
+                }
+            }
+            OpKind::KrillionCard { day, number } => {
+                // Zelfde kanaal- en eerste-schrijver-wint-regel als `WordleCard`.
+                if op.channel != Channel::GENERAL {
+                    continue;
+                }
+                let k = (op.lamport, op.author);
+                let entry = KrillionCardEntry {
+                    day,
+                    number,
+                    at: klem_wall_clock(op.wall_clock),
+                };
+                match krillion_cards.get(&day) {
+                    Some((prev, _)) if *prev <= k => {}
+                    _ => {
+                        krillion_cards.insert(day, (k, entry));
+                    }
+                }
+            }
         }
     }
 
@@ -452,6 +527,9 @@ pub fn build(ops: &[Op]) -> Timeline {
     let mut wordle: Vec<WordleEntry> = wordle.into_values().map(|(_, e)| e).collect();
     wordle.sort_by_key(|e| (e.day, e.author));
 
+    let mut krillion: Vec<KrillionEntry> = krillion.into_values().map(|(_, e)| e).collect();
+    krillion.sort_by_key(|e| (e.day, e.author));
+
     // Reacties horen bij het bericht dat overblijft. Is dat verwijderd (of was de reactie
     // ingetrokken, of wees hij naar iets dat geen bericht is), dan verdwijnt de groep mee.
     // Gegroepeerd per (doel, emoji), gesorteerd op dezelfde sleutel zodat alle peers de
@@ -499,6 +577,11 @@ pub fn build(ops: &[Op]) -> Timeline {
         files,
         wordle,
         wordle_cards: wordle_cards
+            .into_iter()
+            .map(|(day, (_, e))| (day, e))
+            .collect(),
+        krillion,
+        krillion_cards: krillion_cards
             .into_iter()
             .map(|(day, (_, e))| (day, e))
             .collect(),
@@ -1166,6 +1249,75 @@ mod tests {
         let uit = op(peer(1), 1, 1, uitslag(20_260_820, 6, false));
         let weg = op(peer(1), 2, 2, OpKind::Delete { target: uit.id() });
         assert_eq!(build(&[uit, weg]).wordle.len(), 1);
+    }
+
+    fn krillion_uitslag(day: u32, score: u16) -> OpKind {
+        OpKind::KrillionResult {
+            day,
+            score,
+            pattern: "1345620".into(),
+            seconds: Some(95),
+        }
+    }
+
+    #[test]
+    fn de_eerste_krillion_uitslag_van_een_auteur_ligt_vast() {
+        let eerst = op(peer(1), 1, 1, krillion_uitslag(20_261_216, 280));
+        let later = op(peer(1), 2, 9, krillion_uitslag(20_261_216, 650));
+
+        for ops in [
+            vec![eerst.clone(), later.clone()],
+            vec![later.clone(), eerst.clone()],
+        ] {
+            let t = build(&ops);
+            assert_eq!(t.krillion.len(), 1);
+            assert_eq!(t.krillion[0].score, 280);
+        }
+
+        // Delete haalt ook een Krillion-uitslag niet weg.
+        let weg = op(peer(1), 3, 10, OpKind::Delete { target: eerst.id() });
+        assert_eq!(build(&[eerst, weg]).krillion.len(), 1);
+    }
+
+    #[test]
+    fn krillion_kaarten_vouwen_net_als_wordle_kaarten() {
+        let nu = crate::now_millis();
+        let mut a = op(
+            peer(1),
+            1,
+            5,
+            OpKind::KrillionCard {
+                day: 20_261_216,
+                number: 154,
+            },
+        );
+        a.wall_clock = nu - 5_000;
+        let mut b = op(
+            peer(2),
+            1,
+            3,
+            OpKind::KrillionCard {
+                day: 20_261_216,
+                number: 154,
+            },
+        );
+        b.wall_clock = nu - 20_000;
+        let in_dm = op_in(
+            Channel::dm(peer(2)),
+            peer(3),
+            1,
+            1,
+            OpKind::KrillionCard {
+                day: 20_261_216,
+                number: 154,
+            },
+        );
+
+        let t = build(&[a.clone(), b.clone(), in_dm.clone()]);
+        assert_eq!(t.krillion_cards.len(), 1);
+        assert_eq!(t.krillion_cards[&20_261_216].at, nu - 20_000);
+        assert_eq!(t.krillion_cards[&20_261_216].number, 154);
+        assert_eq!(build(&[in_dm, b, a]).krillion_cards, t.krillion_cards);
     }
 
     #[test]
