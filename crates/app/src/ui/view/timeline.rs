@@ -754,8 +754,11 @@ fn panel(
         .id(id)
         .absolute()
         .top(px(8.))
-        .right(px(20.))
-        .w(px(340.))
+        // Orbit's panel may be narrower than the list.
+        .map(|d| match theme::orbit() {
+            true => d.left(px(12.)).right(px(12.)),
+            false => d.right(px(20.)).w(px(340.)),
+        })
         .max_h(px(420.))
         .overflow_y_scroll()
         .p(px(6.))
@@ -792,9 +795,12 @@ fn panel(
 /// A thin charcoal pill (4px, 3px off the edge), iron under the pointer. Same width in
 /// every state, so the kit has no width animation to run.
 fn timeline_scrollbar(list: &ListState) -> Scrollbar {
-    let thumb = |colour: gpui_kit::Rgba| {
+    let thumb = |colour: theme::Tint| {
         move |t: gpui_kit::base::ScrollbarThumbStyle| {
-            t.bg(colour).width(px(4.)).inset(px(3.)).radius(px(2.))
+            t.bg(gpui_kit::Rgba::from(colour))
+                .width(px(4.))
+                .inset(px(3.))
+                .radius(px(2.))
         }
     };
     Scrollbar::vertical(list)
@@ -808,6 +814,28 @@ fn timeline_scrollbar(list: &ListState) -> Scrollbar {
 }
 
 // ------------------------------------------------------------------ head
+
+/// The switches of the pinned messages and of search.
+pub(super) fn find_buttons(snap: &AppSnapshot) -> [gpui_kit::Stateful<gpui_kit::Div>; 2] {
+    [
+        icon_btn("toggle-pins", Icon::Pin, snap.v.pins_open)
+            .tooltip(tooltip("Pinned messages"))
+            .on_click(snap.app.listener(|app, _, _, cx| {
+                let v = app.v_mut();
+                v.pins_open ^= true;
+                v.search_open = false;
+                cx.notify();
+            })),
+        icon_btn("search", Icon::Search, snap.v.search_open)
+            .tooltip(tooltip("Search"))
+            .on_click(snap.app.listener(|app, _, _, cx| {
+                let v = app.v_mut();
+                v.search_open ^= true;
+                v.pins_open = false;
+                cx.notify();
+            })),
+    ]
+}
 
 /// `renderHead`: the pane head on top of the timeline window, with a hairline under it.
 pub fn render_head(snap: &AppSnapshot, window: &mut Window, _cx: &mut App) -> AnyElement {
@@ -862,26 +890,7 @@ pub fn render_head(snap: &AppSnapshot, window: &mut Window, _cx: &mut App) -> An
                 .flex()
                 .flex_none()
                 .gap(px(2.))
-                .child(
-                    icon_btn("toggle-pins", Icon::Pin, snap.v.pins_open)
-                        .tooltip(tooltip("Pinned messages"))
-                        .on_click(snap.app.listener(|app, _, _, cx| {
-                            let v = app.v_mut();
-                            v.pins_open ^= true;
-                            v.search_open = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    icon_btn("search", Icon::Search, snap.v.search_open)
-                        .tooltip(tooltip("Search"))
-                        .on_click(snap.app.listener(|app, _, _, cx| {
-                            let v = app.v_mut();
-                            v.search_open ^= true;
-                            v.pins_open = false;
-                            cx.notify();
-                        })),
-                )
+                .children(find_buttons(snap))
                 .child(
                     icon_btn("toggle-members", Icon::Users, snap.v.members)
                         .tooltip(tooltip("Toggle member list"))

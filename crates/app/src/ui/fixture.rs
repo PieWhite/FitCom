@@ -321,6 +321,7 @@ impl DebugView {
                         "ac" => Some(Overlay::Autocomplete),
                         "drop" => Some(Overlay::Drop),
                         "plus" => Some(Overlay::Plus),
+                        "conversations" => Some(Overlay::Conversations),
                         _ => Some(Overlay::None),
                     }
                 }

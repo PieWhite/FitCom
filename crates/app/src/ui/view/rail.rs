@@ -60,17 +60,48 @@ fn krillion_tooltip(k: &KrillionState) -> String {
     }
 }
 
+/// The buttons of the two daily games, drawn by `btn` (id, icon, open now, tooltip, still to
+/// play today).
+pub(super) fn games(
+    snap: &AppSnapshot,
+    btn: impl Fn(&'static str, Icon, bool, String, bool) -> Stateful<Div>,
+) -> [Stateful<Div>; 2] {
+    let app = &snap.app;
+    [
+        btn(
+            "nav-wordle",
+            Icon::Tiles,
+            snap.v.dialog == Some(Dialog::Wordle),
+            wordle_tooltip(&snap.s.wordle),
+            snap.s.wordle.board.as_ref().is_some_and(|b| !b.done),
+        )
+        .on_click(app.listener(|app, _: &ClickEvent, window, cx| {
+            if app.state().wordle.board.is_none() {
+                commands::wordle_fetch(app.ui());
+            }
+            app.open_dialog(Dialog::Wordle, window, cx);
+        })),
+        btn(
+            "nav-krillion",
+            Icon::Dive,
+            snap.v.dialog == Some(Dialog::Krillion),
+            krillion_tooltip(&snap.s.krillion),
+            snap.s.krillion.board.as_ref().is_some_and(|b| !b.finished),
+        )
+        .on_click(app.listener(|app, _: &ClickEvent, window, cx| {
+            if app.state().krillion.board.is_none() {
+                commands::krillion_fetch(app.ui());
+            }
+            app.open_dialog(Dialog::Krillion, window, cx);
+        })),
+    ]
+}
+
 pub fn render(snap: &AppSnapshot, _window: &mut Window, _cx: &mut App) -> AnyElement {
     let view = snap.v.view;
     let unread = snap.total_dm_unread();
     let app = &snap.app;
-    let wordle_open = snap.v.dialog == Some(Dialog::Wordle);
-    let krillion_open = snap.v.dialog == Some(Dialog::Krillion);
-    let game_open = wordle_open || krillion_open;
-    let wordle_ready = snap.s.wordle.board.as_ref().is_some_and(|b| !b.done);
-    let krillion_ready = snap.s.krillion.board.as_ref().is_some_and(|b| !b.finished);
-    let wordle_tip = wordle_tooltip(&snap.s.wordle);
-    let krillion_tip = krillion_tooltip(&snap.s.krillion);
+    let game_open = matches!(snap.v.dialog, Some(Dialog::Wordle | Dialog::Krillion));
 
     div()
         .w(theme::RAIL_W)
@@ -109,38 +140,9 @@ pub fn render(snap: &AppSnapshot, _window: &mut Window, _cx: &mut App) -> AnyEle
             .on_click(app.listener(|app, _: &ClickEvent, window, cx| app.show_dms(window, cx))),
         )
         .child(div().w(px(24.)).h(px(1.)).my(px(4.)).bg(theme::BORDER))
-        .child(
-            rail_btn(
-                "nav-wordle",
-                Icon::Tiles,
-                wordle_open,
-                wordle_tip,
-                0,
-                wordle_ready,
-            )
-            .on_click(app.listener(|app, _: &ClickEvent, window, cx| {
-                if app.state().wordle.board.is_none() {
-                    commands::wordle_fetch(app.ui());
-                }
-                app.open_dialog(Dialog::Wordle, window, cx);
-            })),
-        )
-        .child(
-            rail_btn(
-                "nav-krillion",
-                Icon::Dive,
-                krillion_open,
-                krillion_tip,
-                0,
-                krillion_ready,
-            )
-            .on_click(app.listener(|app, _: &ClickEvent, window, cx| {
-                if app.state().krillion.board.is_none() {
-                    commands::krillion_fetch(app.ui());
-                }
-                app.open_dialog(Dialog::Krillion, window, cx);
-            })),
-        )
+        .children(games(snap, |id, icon, open, tip, ready| {
+            rail_btn(id, icon, open, tip, 0, ready)
+        }))
         .child(div().flex_1())
         .child(div().w(px(24.)).h(px(1.)).my(px(4.)).bg(theme::BORDER))
         .child(

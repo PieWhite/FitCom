@@ -760,6 +760,9 @@ pub struct UiState {
     /// Whether the game in front is shared as "Playing X". Comes from `config.toml`.
     #[serde(default)]
     pub share_activity: bool,
+    /// The look of the window. Comes from `config.toml`.
+    #[serde(default)]
+    pub theme: super::theme::ThemeId,
     /// Whether viewers may draw on a screen you start sharing: the default in the picker.
     /// Comes from `config.toml`.
     #[serde(default)]
@@ -1171,6 +1174,7 @@ impl UiState {
                 threshold: snap.push_to_talk.threshold,
             },
             share_activity: snap.deel_activiteit,
+            theme: super::theme::ThemeId::from_name(&snap.thema),
             allow_drawing: snap.tekenen,
             allow_remote_control: snap.bedienen,
             remote_control_available: remote_control_available(),

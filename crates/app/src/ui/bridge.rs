@@ -380,12 +380,11 @@ fn spawn_overlay(
 ) {
     use super::theme::{self, c};
     use fitcom_video::spraaklaag::{Spraaklaag, Stijl};
-    let rgb =
-        |c: gpui_kit::Rgba| [c.r, c.g, c.b].map(|v| (v * 255.0).round().clamp(0.0, 255.0) as u8);
+    let rgb = |t: theme::Tint| t.bytes_on(c::VOID);
     let stijl = Stijl {
-        grond: rgb(theme::BACKDROP),
-        grond_alfa: theme::BACKDROP.a,
-        stip: rgb(c::LIFT),
+        grond: rgb(c::VOID),
+        grond_alfa: theme::BACKDROP.get().a,
+        stip: rgb(theme::BG_AVATAR),
         ring: rgb(theme::ONLINE),
         stil: rgb(theme::TEXT_MUTED),
         spreekt: rgb(theme::TEXT_STRONG),

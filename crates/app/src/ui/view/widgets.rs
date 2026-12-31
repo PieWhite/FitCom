@@ -27,9 +27,8 @@ use super::format;
 use gpui_kit::{
     div, img, prelude::FluentBuilder, px, relative, AnyElement, App, ClickEvent, Context, Div,
     ElementId, Entity, FocusHandle, FontWeight, ImageSource, InteractiveElement, IntoElement,
-    MouseButton, ObjectFit, ParentElement, Pixels, Refineable, Render, RenderOnce, Rgba,
-    SharedString, Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledImage,
-    Window,
+    MouseButton, ObjectFit, ParentElement, Pixels, Refineable, Render, RenderOnce, SharedString,
+    Stateful, StatefulInteractiveElement, StyleRefinement, Styled, StyledImage, Window,
 };
 use std::path::Path;
 use std::rc::Rc;
@@ -96,7 +95,9 @@ pub fn avatar(
         0..=22 => 11.,
         23..=30 => 12.,
         31..=34 => 13.,
-        _ => 15.,
+        35..=43 => 15.,
+        // Orbit's dock and friends.
+        _ => size * 0.38,
     };
     div()
         .relative()
@@ -109,7 +110,7 @@ pub fn avatar(
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .bg(c::LIFT)
+                .bg(theme::BG_AVATAR)
                 .border_1()
                 .border_color(if speaking {
                     theme::ONLINE
@@ -135,7 +136,7 @@ pub fn avatar(
 
 /// A 9px dot with a 2px void ring, 2px outside the bottom-right edge.
 fn presence_dot(dot: Dot) -> Div {
-    let fill: Option<Rgba> = match dot {
+    let fill: Option<theme::Tint> = match dot {
         Dot::Online => Some(theme::ONLINE),
         Dot::Dnd | Dot::Busy => Some(theme::DND),
         Dot::Away => Some(theme::CONNECTING),
@@ -230,22 +231,28 @@ impl Btn {
 
 impl RenderOnce for Btn {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let (bg, fg, frame, hover): (Option<Rgba>, Rgba, Rgba, Rgba) = match self.kind {
-            BtnKind::Plain => (
-                Some(c::VOID),
-                theme::TEXT_STRONG,
-                theme::BORDER,
-                theme::TEXT_STRONG,
-            ),
-            BtnKind::Primary => (Some(c::VOID), theme::TEXT_STRONG, c::BONE, c::WHITE),
-            BtnKind::Ghost => (None, theme::TEXT_STRONG, theme::BORDER, theme::TEXT_STRONG),
-            BtnKind::Danger => (
-                Some(c::VOID),
-                theme::DANGER_TEXT,
-                theme::DANGER_LINE,
-                theme::DANGER,
-            ),
-        };
+        let (bg, fg, frame, hover): (Option<theme::Tint>, theme::Tint, theme::Tint, theme::Tint) =
+            match self.kind {
+                BtnKind::Plain => (
+                    Some(theme::BG_BUTTON),
+                    theme::TEXT_STRONG,
+                    theme::BORDER,
+                    theme::TEXT_STRONG,
+                ),
+                BtnKind::Primary => (
+                    Some(theme::BG_BUTTON),
+                    theme::TEXT_STRONG,
+                    c::BONE,
+                    c::WHITE,
+                ),
+                BtnKind::Ghost => (None, theme::TEXT_STRONG, theme::BORDER, theme::TEXT_STRONG),
+                BtnKind::Danger => (
+                    Some(theme::BG_BUTTON),
+                    theme::DANGER_TEXT,
+                    theme::DANGER_LINE,
+                    theme::DANGER,
+                ),
+            };
         let enabled = !self.disabled;
         div()
             .id(self.id)
@@ -310,7 +317,7 @@ pub fn dk_btn(id: impl Into<ElementId>, icon: Icon, pressed: bool) -> Stateful<D
         .rounded(theme::RADIUS_CONTROL)
         .border_1()
         .border_color(theme::BORDER)
-        .bg(c::VOID)
+        .bg(theme::BG_BUTTON)
         .cursor_pointer()
         .text_color(theme::TEXT)
         .when(pressed, |d| {
@@ -329,15 +336,26 @@ pub fn live_pill() -> Div {
         .flex()
         .flex_none()
         .items_center()
-        .px(px(6.))
-        .bg(c::VOID)
-        .rounded(px(4.))
-        .border_1()
-        .border_color(theme::DANGER_LINE)
-        .font_family(theme::MONO_FONT)
-        .text_size(px(10.5))
-        .text_color(theme::DANGER_TEXT)
-        .child("LIVE")
+        .map(|d| match theme::orbit() {
+            true => d
+                .px(px(9.))
+                .bg(theme::LEAVE)
+                .rounded_full()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(12.))
+                .text_color(theme::ON_ACCENT)
+                .child("Live"),
+            false => d
+                .px(px(6.))
+                .bg(c::VOID)
+                .rounded(px(4.))
+                .border_1()
+                .border_color(theme::DANGER_LINE)
+                .font_family(theme::MONO_FONT)
+                .text_size(px(10.5))
+                .text_color(theme::DANGER_TEXT)
+                .child("LIVE"),
+        })
 }
 
 /// A popover's ground: card corners, the hairline, the one soft shadow.
@@ -380,7 +398,7 @@ pub fn badge(count: usize, quiet: bool) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(if quiet { c::LIFT } else { theme::ACCENT })
+        .bg(if quiet { c::LIFT } else { theme::BADGE })
         .text_color(if quiet {
             theme::TEXT_MUTED
         } else {
@@ -411,7 +429,7 @@ pub fn selectable<E: Styled + FluentBuilder>(e: E, selected: bool) -> E {
 /// so the ring is a 4px accent shadow with a 2px void shadow over it (the gap). Use as
 /// `.tab_index(0).focus_visible(|s| s.shadow(focus_ring()))`.
 pub fn focus_ring() -> Vec<gpui_kit::BoxShadow> {
-    let ring = |colour: Rgba, spread: f32| gpui_kit::BoxShadow {
+    let ring = |colour: theme::Tint, spread: f32| gpui_kit::BoxShadow {
         color: colour.into(),
         offset: gpui_kit::point(px(0.), px(0.)),
         blur_radius: px(0.),
@@ -425,8 +443,12 @@ pub fn focus_ring() -> Vec<gpui_kit::BoxShadow> {
 /// space: one cell per character, its advance plus the spacing wide. Every glyph of
 /// JetBrains Mono advances 0.6 em, so the cell width is exact. Sets `MONO_FONT` itself.
 // One element per character with the advance hardcoded; replace with a letter-spacing run
-// style once GPUI's text layout grows one.
+// style once GPUI's text layout grows one. Orbit's labels are not mono, so there it is plain
+// text.
 pub fn tracked(text: &str, size: f32, em: f32) -> Div {
+    if theme::current() == theme::ThemeId::Orbit {
+        return div().flex_none().child(text.to_string());
+    }
     div()
         .flex()
         .flex_none()
@@ -460,8 +482,10 @@ pub fn pane_title(text: impl Into<SharedString>, size: Pixels) -> Div {
         .whitespace_nowrap()
         .text_ellipsis()
         .font_family(theme::DISPLAY_FONT)
+        .font_weight(theme::display_weight())
         .text_size(size)
-        .line_height(relative(1.2))
+        // Orbit's face is drawn deeper below the line, and the box clips.
+        .line_height(relative(if theme::orbit() { 1.35 } else { 1.2 }))
         .text_color(theme::TEXT_STRONG)
         .child(text.into())
 }
@@ -554,6 +578,7 @@ impl RenderOnce for WindowFrame {
                     .px(px(22.))
                     .pt(px(18.))
                     .font_family(theme::DISPLAY_FONT)
+                    .font_weight(theme::display_weight())
                     .text_size(theme::DISPLAY_TEXT)
                     .line_height(relative(1.2))
                     .text_color(theme::TEXT_STRONG)

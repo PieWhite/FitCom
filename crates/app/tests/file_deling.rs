@@ -56,6 +56,7 @@ fn config(naam: &str, eigen: u16, ander: u16, downloads: &Path) -> Config {
         clips: ClipsConfig::default(),
         push_to_talk: Default::default(),
         share_activity: false,
+        theme: String::new(),
         allow_drawing: true,
         allow_remote_control: false,
         auto_popout: false,

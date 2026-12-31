@@ -6,15 +6,19 @@ use super::controls::{
 };
 use super::{text_field, SettingsPane};
 use crate::ui::commands;
-use crate::ui::icons::Icon;
+use crate::ui::icons::{Icon, Picture};
 use crate::ui::state::UpdateState;
-use crate::ui::view::widgets::{avatar, face, Btn, BtnKind};
+use crate::ui::theme::{self, ThemeId};
+use crate::ui::view::widgets::{avatar, face, focus_ring, selectable, Btn, BtnKind};
 use crate::ui::view::AppSnapshot;
+use crate::ui::Ui;
 use gpui_kit::{
-    div, prelude::FluentBuilder, px, relative, ClipboardItem, Context, IntoElement, ParentElement,
-    Styled, TestSupportExt, Window,
+    div, img, prelude::FluentBuilder, px, relative, ClipboardItem, Context, ElementId,
+    InteractiveElement, IntoElement, ObjectFit, ParentElement, StatefulInteractiveElement, Styled,
+    StyledImage, TestSupportExt, Window,
 };
 use std::rc::Rc;
+use std::sync::Arc;
 
 const STATUSES: [(&str, &str); 3] = [("online", "Online"), ("away", "Away"), ("busy", "Busy")];
 
@@ -133,6 +137,16 @@ impl SettingsPane {
             )
             .field(
                 div()
+                    .child(label("Theme"))
+                    .child(help("How FitCom looks on this PC. The others keep their own."))
+                    .child(
+                        control_row().children(
+                            ThemeId::ALL.map(|theme| theme_card(&snap.ui, theme, s.theme == theme)),
+                        ),
+                    ),
+            )
+            .field(
+                div()
                     .child(label("Status"))
                     .child(help(concat!(
                         "What the others see next to your name. Volatile: after a restart you are ",
@@ -219,6 +233,75 @@ impl SettingsPane {
             )
     }
 }
+
+/// A theme to choose: what it looks like and its name.
+fn theme_card(ui: &Arc<Ui>, theme: ThemeId, on: bool) -> impl IntoElement {
+    let ui = ui.clone();
+    let pane = |w: f32| {
+        div()
+            .w(px(w))
+            .h_full()
+            .border_r_1()
+            .border_color(CLASSIC_LINE)
+    };
+    let look = div().w(px(148.)).h(px(90.)).overflow_hidden();
+    let look = match theme {
+        ThemeId::Classic => look
+            .flex()
+            .rounded(px(10.))
+            .bg(gpui_kit::black())
+            .border_1()
+            .border_color(CLASSIC_LINE)
+            .child(pane(12.))
+            .child(pane(34.))
+            .child(pane(70.)),
+        ThemeId::Orbit => look
+            .relative()
+            .child(
+                img(Picture::Small.path())
+                    .size_full()
+                    .rounded(px(10.))
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(7.))
+                    .bottom(px(7.))
+                    .left(px(7.))
+                    .w(px(42.))
+                    .rounded(px(6.))
+                    .bg(gpui_kit::black().opacity(0.6)),
+            ),
+    };
+    selectable(
+        div()
+            .id(ElementId::Name(format!("theme-{}", theme.name()).into()))
+            .tab_index(0)
+            .focus_visible(|s| s.shadow(focus_ring()))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .p(px(7.))
+            .cursor_pointer()
+            .text_size(px(13.))
+            .text_color(theme::TEXT_MUTED)
+            .hover(|s| s.bg(theme::BG_HOVER)),
+        on,
+    )
+    .child(look)
+    .child(div().px(px(3.)).child(theme.label()))
+    .on_click(move |_, _, _| commands::set_theme(&ui, theme))
+    .test_support()
+}
+
+/// Classic's hairline, also while another theme is on.
+const CLASSIC_LINE: gpui_kit::Rgba = gpui_kit::Rgba {
+    r: 0.16,
+    g: 0.18,
+    b: 0.19,
+    a: 1.,
+};
 
 /// A label and its help on the left, a live preference switch on the right.
 fn switch_row(

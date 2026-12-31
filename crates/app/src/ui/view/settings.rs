@@ -474,7 +474,7 @@ fn codes_field(input: &Entity<TextareaState>) -> impl IntoElement {
         .rounded(theme::RADIUS_CONTROL)
         .bg(c::VOID)
         .text_size(px(12.))
-        .font_family(theme::MONO_FONT)
+        .font_family(theme::CODE_FONT)
 }
 
 /// A one-line text field, 240px by default.

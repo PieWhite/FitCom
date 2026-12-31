@@ -21,7 +21,7 @@ use gpui_kit::{
     canvas, div, prelude::FluentBuilder, px, relative, AnyElement, App, AppContext, Bounds,
     ClipboardEntry, ClipboardItem, Context, Entity, Focusable, ImageFormat, InteractiveElement,
     IntoElement, KeyBinding, ParentElement, Pixels, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -553,7 +553,7 @@ impl ComposerPane {
             .pr(px(6.))
             .pb(px(6.))
             .pl(px(8.))
-            .bg(c::VOID)
+            .bg(theme::BG_FIELD)
             .rounded(theme::RADIUS_FIELD)
             .border_1()
             .border_color(if focused {
@@ -599,6 +599,26 @@ impl ComposerPane {
                     }),
                 ),
             )
+            .when(theme::orbit(), |d| {
+                d.child(
+                    div()
+                        .id("composer-send")
+                        .size(px(32.))
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(theme::ACCENT)
+                        .text_color(theme::ON_ACCENT)
+                        .hover(|s| s.bg(theme::TEXT_STRONG))
+                        .tooltip(widgets::tooltip("Send (Enter)"))
+                        .child(Icon::Send.size(17.))
+                        .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+                        .test_support(),
+                )
+            })
     }
 }
 
@@ -648,7 +668,7 @@ impl Render for ComposerPane {
         let names = snap.typing_names();
         let popover = self.render_popover(&snap, cx);
         div()
-            .px(px(28.))
+            .px(theme::GUTTER)
             .pb(px(18.))
             .when_some(snap.s.error.clone(), |d, error| {
                 d.child(render_error(&snap, error))
@@ -917,7 +937,12 @@ pub fn render_drop_overlay(snap: &AppSnapshot, _window: &mut Window, _cx: &mut A
         .left(px(8.))
         .right(px(8.))
         .bottom(px(8.))
-        .bg(theme::BACKDROP)
+        // The words of this card would mix with the messages through Orbit's thinner shade.
+        .bg(if theme::orbit() {
+            theme::BG_RAISED
+        } else {
+            theme::BACKDROP
+        })
         .rounded(theme::RADIUS_CARD)
         .border_1()
         .border_dashed()
@@ -935,6 +960,7 @@ pub fn render_drop_overlay(snap: &AppSnapshot, _window: &mut Window, _cx: &mut A
                 .child(
                     div()
                         .font_family(theme::DISPLAY_FONT)
+                        .font_weight(theme::display_weight())
                         .text_size(theme::DISPLAY_TEXT)
                         .text_color(theme::TEXT_STRONG)
                         .child("Drop to share"),
@@ -1242,6 +1268,20 @@ pub(super) mod window_tests {
         ) -> R {
             cx.update_window(self.window, |_, window, cx| f(window, cx))
                 .unwrap()
+        }
+
+        /// A new state as the engine would send it.
+        pub(in crate::ui::view) fn change(
+            &self,
+            cx: &mut TestAppContext,
+            edit: impl FnOnce(&mut UiState),
+        ) {
+            let mut state = self.app.read_with(cx, |app, _| (*app.s).clone());
+            edit(&mut state);
+            self.with_window(cx, |window, cx| {
+                self.app
+                    .update(cx, |app, cx| app.apply_state(Arc::new(state), window, cx))
+            });
         }
 
         fn focus_composer(&self, cx: &mut TestAppContext) {

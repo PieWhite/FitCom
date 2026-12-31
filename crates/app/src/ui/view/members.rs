@@ -9,22 +9,24 @@ use super::super::icons::Icon;
 use super::super::state::{PeerState, Presence, UiState};
 use super::super::theme::{self, c};
 use super::super::Ui;
-use super::channels::{group_head, self_dot};
+use super::channels::{group_head, mute_glyph, self_dot};
 use super::widgets::{
     avatar, face, focus_ring, meter_view, pane_head, pane_title, popover_surface, selectable,
-    tooltip, tracked, Dot,
+    tooltip, tracked, Btn, Dot,
 };
-use super::{format, AppHandle, AppSnapshot, PaneInit};
+use super::{format, orbit, AppHandle, AppSnapshot, Overlay, PaneInit, SettingsTab};
 use gpui_kit::base::slider::{SliderEvent, SliderState};
 use gpui_kit::base::{Popover, Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack};
 use gpui_kit::{
-    div, prelude::FluentBuilder, px, relative, AnyElement, App, AppContext, ClickEvent, Context,
-    Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Subscription, TestSupportExt, Window,
+    div, ease_out_quint, prelude::FluentBuilder, px, relative, Anchor, Animation, AnimationExt,
+    AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Render, Stateful, StatefulInteractiveElement,
+    Styled, Subscription, TestSupportExt, Window,
 };
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 pub struct MembersPane {
     app: AppHandle,
@@ -151,7 +153,10 @@ impl Render for MembersPane {
         let groups = member_groups(&me, &s.peers);
         let mut used = HashSet::new();
         let mut rendered: Vec<AnyElement> = Vec::new();
-        for (i, group) in groups.iter().enumerate() {
+        if theme::orbit() {
+            rendered.push(self.scene(&snap, &groups, &mut used, window, cx));
+        }
+        for (i, group) in groups.iter().enumerate().filter(|_| !theme::orbit()) {
             let rows: Vec<AnyElement> = group
                 .rows
                 .iter()
@@ -166,6 +171,9 @@ impl Render for MembersPane {
             );
         }
         self.sliders.retain(|k, _| used.contains(k));
+        if theme::orbit() {
+            return div().children(rendered).into_any_element();
+        }
 
         div()
             .size_full()
@@ -355,6 +363,57 @@ fn mute_toggle(volume: f32, remembered: Option<f32>) -> (f32, Option<f32>) {
     }
 }
 
+/// Everything after the first word of a row's sub-line: the status they chose, the game, and in
+/// the call what they share.
+fn facts(snap: &AppSnapshot, row: &Row) -> Vec<String> {
+    let s = &snap.s;
+    let peer = match row.who {
+        Who::Me => None,
+        Who::Peer(p) => Some(p),
+    };
+    let quiet = peer.is_some_and(|p| p.presence != Presence::Online);
+    let mut rest: Vec<String> = Vec::new();
+    if let Some(label) = peer
+        .and_then(|p| p.user_status.as_deref())
+        .map(format::status_label)
+        .filter(|l| !l.is_empty())
+    {
+        rest.push(label.to_lowercase());
+    }
+    // Plain text only: GPUI draws a string as glyphs, there is nothing in it to run.
+    if let Some(game) = peer.and_then(|p| p.activity.as_deref()).filter(|_| !quiet) {
+        rest.push(format!("playing {game}"));
+    }
+    let (screen, camera, spotify) = match peer {
+        None => (
+            snap.sharing_self(),
+            snap.own_camera().is_some(),
+            snap.own_music().is_some(),
+        ),
+        Some(p) => {
+            let theirs = || {
+                s.streams
+                    .iter()
+                    .filter(|st| st.owner == p.id && !st.is_audio)
+            };
+            (
+                theirs().any(|st| !st.is_camera),
+                theirs().any(|st| st.is_camera),
+                p.music.is_some(),
+            )
+        }
+    };
+    // What they share only reads in the call; outside it our own row already says it.
+    if row.sub == Sub::Call {
+        for (on, what) in [(screen, "screen"), (camera, "camera"), (spotify, "Spotify")] {
+            if on {
+                rest.push(what.into());
+            }
+        }
+    }
+    rest
+}
+
 // ------------------------------------------------------------------ rows
 
 /// A row's mono second line; a quiet (offline) peer's goes one tier dimmer.
@@ -472,7 +531,547 @@ fn range(state: &Entity<SliderState>, cx: &App) -> impl IntoElement {
         )
 }
 
+/// Someone at the top of Orbit's scene, squeezed to their avatar when it is full there.
+const CHIP_MIN: f32 = 30.;
+
+/// What tells a row apart: an unintroduced peer has no id yet, so its address.
+fn row_key(row: &Row) -> String {
+    match row.who {
+        Who::Me => "@self".into(),
+        Who::Peer(p) if p.id.is_empty() => format!("@{}", p.address),
+        Who::Peer(p) => p.id.clone(),
+    }
+}
+
+/// The pill under a place in orbit.
+fn name_tag() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(5.))
+        .h(px(orbit::TAG_H))
+        .max_w_full()
+        .px(px(10.))
+        .rounded_full()
+        .bg(theme::BG_FLOAT)
+        .text_size(px(13.))
+        .whitespace_nowrap()
+}
+
+/// One pill at the top of the scene.
+fn strip_chip(id: ElementId) -> Stateful<Div> {
+    div()
+        .id(id)
+        .tab_index(0)
+        .focus_visible(|s| s.shadow(focus_ring()))
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .h(px(30.))
+        .px(px(12.))
+        .rounded_full()
+        .bg(theme::BG_FLOAT)
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(theme::TEXT_MUTED)
+        .whitespace_nowrap()
+        .hover(|s| s.bg(theme::BG_RAISED).text_color(theme::TEXT_STRONG))
+}
+
+/// Your place in orbit while you are not in the call: a click joins it.
+fn empty_seat(snap: &AppSnapshot, size: f32) -> impl IntoElement {
+    let ui = snap.ui.clone();
+    div()
+        .id("orbit-join")
+        .group("orbit-join")
+        .tab_index(0)
+        .w_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .text_color(theme::TEXT)
+        .hover(|s| s.text_color(theme::ACCENT))
+        .focus_visible(|s| s.text_color(theme::ACCENT))
+        .child(
+            div()
+                .size(px(size + 2. * orbit::RING))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_dashed()
+                .border_color(theme::RING)
+                .bg(theme::EMPTY_SEAT)
+                .group_hover("orbit-join", |s| s.border_color(theme::ACCENT))
+                .child(Icon::Plus.size(size * 0.3)),
+        )
+        .child(
+            name_tag()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(if snap.call_running() {
+                    "Join them"
+                } else {
+                    "Start a call"
+                }),
+        )
+        .on_click(move |_: &ClickEvent, _, _| commands::set_joined(&ui, true))
+        .test_support()
+}
+
+/// Everyone who is offline, behind one button: who they are and when they were last here. A
+/// click on one opens the conversation with them, the one thing they can still get from you.
+fn away_button(snap: &AppSnapshot, away: &[(&PeerState, &Row)]) -> impl IntoElement {
+    let open = snap.v.overlay == Overlay::Away;
+    let trouble = away.iter().any(|(p, _)| p.presence == Presence::Broken);
+    let button = strip_chip("away".into())
+        .flex_none()
+        .when(open, |d| d.bg(theme::BG_RAISED))
+        .when(trouble, |d| {
+            d.child(
+                div()
+                    .flex_none()
+                    .size(px(7.))
+                    .rounded_full()
+                    .bg(theme::CONNECTING),
+            )
+        })
+        .child(format!("{} offline", away.len()))
+        .child(Icon::Chev.size(13.))
+        .test_support();
+    let card = open.then(|| {
+        popover_surface()
+            .id("away-list")
+            .w(px(264.))
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .p(px(6.))
+            .children(away.iter().map(|(p, row)| away_row(snap, p, row)))
+            .test_support()
+            .into_any_element()
+    });
+    let app = snap.app.clone();
+    Popover::new("away-popover")
+        .flex_none()
+        .anchor(Anchor::TopLeft)
+        .offset(px(8.))
+        .open(open)
+        .on_open_change(move |open, _, cx| {
+            let open = *open;
+            app.update(cx, |app, cx| {
+                let v = app.v_mut();
+                if open {
+                    v.overlay = Overlay::Away;
+                } else if v.overlay == Overlay::Away {
+                    v.overlay = Overlay::None;
+                }
+                cx.notify();
+            });
+        })
+        .trigger_with(move |_, _, _| button.into_any_element())
+        .content(move |_, _, _| card.unwrap_or_else(|| div().into_any_element()))
+}
+
+fn away_row(snap: &AppSnapshot, p: &PeerState, row: &Row) -> impl IntoElement {
+    let line = match &row.sub {
+        Sub::Text(t) => t.clone(),
+        _ => String::new(),
+    };
+    let id = p.id.clone();
+    div()
+        .id(ElementId::Name(format!("away-{}", row_key(row)).into()))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .h(px(36.))
+        .px(px(8.))
+        .rounded(theme::RADIUS_CONTROL)
+        .text_color(theme::TEXT_MUTED)
+        .tooltip(tooltip(format!("{} \u{00b7} {line}", p.name)))
+        .when(!id.is_empty(), |d| {
+            d.tab_index(0)
+                .focus_visible(|s| s.shadow(focus_ring()))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::BG_HOVER).text_color(theme::TEXT_STRONG))
+                .on_click(
+                    snap.app.listener(move |app, _: &ClickEvent, window, cx| {
+                        app.open_dm(&id, window, cx)
+                    }),
+                )
+        })
+        .child(
+            avatar(
+                &p.name,
+                p.avatar,
+                face(&snap.ui, p.picture.as_deref()),
+                24.,
+                None,
+                false,
+            )
+            .opacity(0.55),
+        )
+        .child(div().flex_1().min_w_0().truncate().child(p.name.clone()))
+        .child(
+            div()
+                .flex_none()
+                .max_w(px(120.))
+                .truncate()
+                .text_size(px(12.))
+                .text_color(if p.presence == Presence::Broken {
+                    theme::CONNECTING
+                } else {
+                    theme::TEXT_DIM
+                })
+                .child(line.strip_prefix("seen ").unwrap_or(&line).to_string()),
+        )
+        .test_support()
+}
+
 impl MembersPane {
+    /// Orbit: the system is the call. Who is in it circles the planet, you included; until you
+    /// join, your place there is empty. Who is only online waits at the top, and who is offline
+    /// is behind one button there.
+    fn scene(
+        &mut self,
+        snap: &AppSnapshot,
+        groups: &[Group],
+        used: &mut HashSet<VolumeKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (mut call, mut waiting, mut away) = (Vec::new(), Vec::new(), Vec::new());
+        for row in groups.iter().flat_map(|g| &g.rows) {
+            match row.who {
+                _ if row.sub == Sub::Call => call.push(row),
+                Who::Me => {}
+                Who::Peer(p) if p.presence == Presence::Online && !p.id.is_empty() => {
+                    waiting.push((p, row))
+                }
+                Who::Peer(p) => away.push((p, row)),
+            }
+        }
+        let joined = snap.s.voice.joined;
+        let geo = orbit::Geo::of(snap, window);
+        let bottom = orbit::Foot::of(snap, &geo).bottom;
+        let (nodes, needed) = geo.place(bottom, call.len() + usize::from(!joined));
+        // The scroll box starts where the friends' room does.
+        let (left, top) = (geo.scene_x(), orbit::TOP);
+        let seat = |node: &orbit::Node| {
+            div()
+                .absolute()
+                .left(px(node.x - left))
+                .top(px(node.y - top))
+                .w(px(orbit::NODE_W))
+        };
+        // Your place comes first, as you do once you are in the call: nobody moves when you join.
+        let mut places = nodes.iter();
+        let mut seats: Vec<AnyElement> = Vec::new();
+        if !joined {
+            seats.extend(
+                places
+                    .next()
+                    .map(|n| seat(n).child(empty_seat(snap, n.size)).into_any_element()),
+            );
+        }
+        for (row, node) in call.iter().zip(places) {
+            let (id, y) = (row_key(row), node.y - top);
+            seats.push(
+                seat(node)
+                    .child(self.in_orbit(snap, row, *node, used, window, cx))
+                    .with_animation(
+                        ElementId::Name(format!("enter-{id}").into()),
+                        Animation::new(Duration::from_millis(500)).with_easing(ease_out_quint()),
+                        move |d, t| d.opacity(t).top(px(y + 40. * (1. - t))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let (cx0, cy0, r) = geo.orbit();
+        let path = div()
+            .absolute()
+            .left(px(cx0 - r))
+            .top(px(cy0 - r))
+            .size(px(2. * r))
+            .rounded_full()
+            .border_1()
+            .border_dashed()
+            .border_color(theme::PATH);
+        let crowd = needed > bottom - top;
+        let room = div()
+            .id("orbit-friends")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(geo.scene_w()))
+            .h(px(bottom - top))
+            .when(crowd, |d| {
+                d.overflow_y_scroll().child(div().w(px(1.)).h(px(needed)))
+            })
+            .children(seats);
+
+        let nobody = waiting.is_empty() && away.is_empty() && snap.s.peers.is_empty();
+        let (x, y, w) = geo.waiting();
+        let strip = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .max_w(px(w))
+            // It lies on what drags the window. Not on the pills themselves: that would keep a
+            // click from the popover around them.
+            .occlude()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .children(
+                waiting
+                    .into_iter()
+                    .map(|(p, row)| self.waiting(snap, p, row, used, window, cx))
+                    .collect::<Vec<_>>(),
+            )
+            .when(!away.is_empty(), |d| d.child(away_button(snap, &away)))
+            .when(nobody, |d| {
+                d.child(
+                    Btn::new("orbit-invite", "Nobody here yet. Add someone\u{2026}")
+                        .icon(Icon::Users)
+                        .on_click(snap.app.listener(|app, _: &ClickEvent, _, cx| {
+                            app.show_settings(cx);
+                            app.set_settings_tab(SettingsTab::Network, cx);
+                        })),
+                )
+            });
+        div()
+            .child(path)
+            .child(room)
+            .child(strip)
+            .into_any_element()
+    }
+
+    /// One person in the call: the avatar in its ring and the name tag under it. A click opens
+    /// their audio popover, as a click on their row does in Classic; yourself has none.
+    #[allow(clippy::too_many_arguments)]
+    fn in_orbit(
+        &mut self,
+        snap: &AppSnapshot,
+        row: &Row,
+        node: orbit::Node,
+        used: &mut HashSet<VolumeKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let s = &snap.s;
+        let (peer, name, hue, picture, glyph) = match row.who {
+            Who::Me => (
+                None,
+                s.me.name.clone(),
+                s.me.avatar,
+                s.me.picture.as_deref(),
+                mute_glyph(s.voice.deafened, s.voice.muted, false),
+            ),
+            Who::Peer(p) => (
+                Some(p),
+                p.name.clone(),
+                p.avatar,
+                p.picture.as_deref(),
+                mute_glyph(p.deafened, p.muted, p.volume == 0.0),
+            ),
+        };
+        let shown = if peer.is_some() {
+            name.clone()
+        } else {
+            "You".into()
+        };
+        let tip = std::iter::once(shown.clone())
+            .chain(facts(snap, row))
+            .collect::<Vec<_>>()
+            .join(" \u{00b7} ");
+        let key = row_key(row);
+        let id = peer.map(|p| p.id.clone());
+        let picture = face(&snap.ui, picture);
+        let size = node.size;
+        let look = meter_view(
+            ElementId::Name(format!("orbit-{key}").into()),
+            &snap.meters,
+            window,
+            cx,
+            move |m, _, _| {
+                let speaking = match &id {
+                    Some(id) => m.speaking(id),
+                    None => m.self_speaking(),
+                };
+                let (ink, soft) = if speaking {
+                    (theme::ON_ACCENT, theme::ON_ACCENT)
+                } else {
+                    (theme::TEXT_STRONG, theme::TEXT_MUTED)
+                };
+                let tag = name_tag()
+                    .when(speaking, |d| d.bg(theme::ACCENT))
+                    .when_some(glyph, |d, icon| {
+                        d.child(
+                            div()
+                                .flex_none()
+                                .text_color(if speaking { soft } else { theme::DANGER_TEXT })
+                                .child(icon.size(13.)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(if id.is_none() { 100. } else { 64. }))
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(ink)
+                            .child(shown.clone()),
+                    )
+                    .children(id.as_ref().map(|id| {
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(soft)
+                            .child(format::fmt_rtt(m.rtt(id)))
+                    }));
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .rounded_full()
+                            .p(px(orbit::RING - 3.))
+                            .border_3()
+                            .border_color(if speaking { theme::ACCENT } else { theme::RING })
+                            // A crowd scrolls, and the box it scrolls in would cut the light off.
+                            .when(speaking && size > orbit::CROWD, |d| d.shadow(theme::glow()))
+                            .child(avatar(&name, hue, picture.clone(), size, None, false)),
+                    )
+                    .child(tag)
+                    .into_any_element()
+            },
+        );
+        let body = div()
+            .id(ElementId::Name(format!("mem-{key}").into()))
+            .w_full()
+            .when(peer.is_some(), |d| d.cursor_pointer())
+            .tooltip(tooltip(tip))
+            .child(look)
+            .test_support()
+            .into_any_element();
+        let Some(p) = peer else {
+            return body;
+        };
+        // Towards the middle of the scene, where there is room for it.
+        let geo = orbit::Geo::of(snap, window);
+        let left_half = node.x + orbit::NODE_W / 2. < geo.scene_x() + geo.scene_w() / 2.;
+        let anchor = if left_half {
+            Anchor::LeftCenter
+        } else {
+            Anchor::RightCenter
+        };
+        self.with_audio(snap, p, body, anchor, used, window, cx)
+    }
+
+    /// Someone who is online but not in the call: small, at the top.
+    fn waiting(
+        &mut self,
+        snap: &AppSnapshot,
+        p: &PeerState,
+        row: &Row,
+        used: &mut HashSet<VolumeKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let facts = facts(snap, row);
+        let tip = [p.name.clone(), "not in the call".into()]
+            .into_iter()
+            .chain(facts.clone())
+            .collect::<Vec<_>>()
+            .join(" \u{00b7} ");
+        let chip = strip_chip(ElementId::Name(format!("mem-{}", p.id).into()))
+            .pl(px(4.))
+            .max_w(px(210.))
+            .overflow_hidden()
+            .tooltip(tooltip(tip))
+            .child(avatar(
+                &p.name,
+                p.avatar,
+                face(&snap.ui, p.picture.as_deref()),
+                22.,
+                Some(Dot::of_peer(p)),
+                false,
+            ))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme::TEXT)
+                    .child(p.name.clone()),
+            )
+            .children(facts.into_iter().next().map(|note| {
+                let mut note = div().min_w_0().truncate().child(note);
+                // The name keeps its room until this has none left.
+                note.style().flex_shrink = Some(1000.);
+                note
+            }))
+            .test_support();
+        self.with_audio(
+            snap,
+            p,
+            chip.into_any_element(),
+            Anchor::TopLeft,
+            used,
+            window,
+            cx,
+        )
+    }
+
+    /// `line` with the audio popover of `p` behind a click.
+    #[allow(clippy::too_many_arguments)]
+    fn with_audio(
+        &mut self,
+        snap: &AppSnapshot,
+        p: &PeerState,
+        line: AnyElement,
+        anchor: Anchor,
+        used: &mut HashSet<VolumeKey>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let open = snap.v.audio_for.as_deref() == Some(p.id.as_str());
+        let card = open.then(|| self.audio_card(snap, p, used, window, cx));
+        let (app, id) = (snap.app.clone(), p.id.clone());
+        Popover::new(ElementId::Name(format!("audio-{}", p.id).into()))
+            // Only those who wait at the top have it below them, in a row that shares its width.
+            .map(|d| match anchor {
+                Anchor::TopLeft => d.min_w(px(CHIP_MIN)),
+                _ => d.w_full(),
+            })
+            .anchor(anchor)
+            .offset(px(12.))
+            .open(open)
+            .on_open_change(move |open, _, cx| {
+                let id = id.clone();
+                let open = *open;
+                app.update(cx, |app, cx| {
+                    let v = app.v_mut();
+                    if open {
+                        v.audio_for = Some(id);
+                    } else if v.audio_for.as_deref() == Some(id.as_str()) {
+                        v.audio_for = None;
+                    }
+                    cx.notify();
+                });
+            })
+            .trigger_with(move |_, _, _| line)
+            .content(move |_, _, _| card.unwrap_or_else(|| div().into_any_element()))
+            .into_any_element()
+    }
+
     fn member_row(
         &mut self,
         snap: &AppSnapshot,
@@ -482,31 +1081,22 @@ impl MembersPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let s = &snap.s;
-        let (key, name, hue, picture, dot, peer) = match row.who {
+        let key = row_key(row);
+        let (name, hue, picture, dot, peer) = match row.who {
             Who::Me => (
-                "@self".to_string(),
                 s.me.name.clone(),
                 s.me.avatar,
                 face(&snap.ui, s.me.picture.as_deref()),
                 self_dot(s),
                 None,
             ),
-            Who::Peer(p) => {
-                // An unintroduced peer has no id yet; its address is what tells it apart.
-                let key = if p.id.is_empty() {
-                    format!("@{}", p.address)
-                } else {
-                    p.id.clone()
-                };
-                (
-                    key,
-                    p.name.clone(),
-                    p.avatar,
-                    face(&snap.ui, p.picture.as_deref()),
-                    Dot::of_peer(p),
-                    Some(p),
-                )
-            }
+            Who::Peer(p) => (
+                p.name.clone(),
+                p.avatar,
+                face(&snap.ui, p.picture.as_deref()),
+                Dot::of_peer(p),
+                Some(p),
+            ),
         };
         let me = peer.is_none();
         let quiet = peer.is_some_and(|p| p.presence != Presence::Online);
@@ -532,46 +1122,7 @@ impl MembersPane {
             )
         };
 
-        // Everything after the first word of the sub-line, joined with " · ".
-        let mut rest: Vec<String> = Vec::new();
-        if let Some(label) = peer
-            .and_then(|p| p.user_status.as_deref())
-            .map(format::status_label)
-            .filter(|l| !l.is_empty())
-        {
-            rest.push(label.to_lowercase());
-        }
-        // Plain text only: GPUI draws a string as glyphs, there is nothing in it to run.
-        if let Some(game) = peer.and_then(|p| p.activity.as_deref()).filter(|_| !quiet) {
-            rest.push(format!("playing {game}"));
-        }
-        let (screen, camera, spotify) = match peer {
-            None => (
-                snap.sharing_self(),
-                snap.own_camera().is_some(),
-                snap.own_music().is_some(),
-            ),
-            Some(p) => {
-                let theirs = || {
-                    s.streams
-                        .iter()
-                        .filter(|st| st.owner == p.id && !st.is_audio)
-                };
-                (
-                    theirs().any(|st| !st.is_camera),
-                    theirs().any(|st| st.is_camera),
-                    p.music.is_some(),
-                )
-            }
-        };
-        // What they share only reads in the call; outside it our own row already says it.
-        if row.sub == Sub::Call {
-            for (on, what) in [(screen, "screen"), (camera, "camera"), (spotify, "Spotify")] {
-                if on {
-                    rest.push(what.into());
-                }
-            }
-        }
+        let rest = facts(snap, row);
 
         let sub: Option<AnyElement> = match &row.sub {
             Sub::Call => {
@@ -672,29 +1223,8 @@ impl MembersPane {
         let Some(p) = popover else {
             return line.into_any_element();
         };
-        let card = open.then(|| self.audio_card(snap, p, used, window, cx));
-        let (app, id) = (snap.app.clone(), p.id.clone());
-        Popover::new(ElementId::Name(format!("audio-{}", p.id).into()))
-            .w_full()
-            .anchor(gpui_kit::Anchor::RightCenter)
-            .offset(px(12.))
-            .open(open)
-            .on_open_change(move |open, _, cx| {
-                let id = id.clone();
-                let open = *open;
-                app.update(cx, |app, cx| {
-                    let v = app.v_mut();
-                    if open {
-                        v.audio_for = Some(id);
-                    } else if v.audio_for.as_deref() == Some(id.as_str()) {
-                        v.audio_for = None;
-                    }
-                    cx.notify();
-                });
-            })
-            .trigger_with(move |_, _, _| line.into_any_element())
-            .content(move |_, _, _| card.unwrap_or_else(|| div().into_any_element()))
-            .into_any_element()
+        let anchor = Anchor::RightCenter;
+        self.with_audio(snap, p, line.into_any_element(), anchor, used, window, cx)
     }
 
     /// "Audio for <name>": one row per source we hear from them, each with its slider, its

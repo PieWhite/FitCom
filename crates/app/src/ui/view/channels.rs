@@ -118,7 +118,7 @@ fn groups(list: Vec<Div>) -> Vec<AnyElement> {
         .collect()
 }
 
-fn channel_list(snap: &AppSnapshot) -> Vec<AnyElement> {
+pub(super) fn channel_list(snap: &AppSnapshot) -> Vec<AnyElement> {
     let v = &snap.v;
     let collapsed = v.collapsed;
     let toggle = div()
@@ -159,7 +159,7 @@ fn channel_list(snap: &AppSnapshot) -> Vec<AnyElement> {
     groups(vec![general])
 }
 
-fn dm_list(snap: &AppSnapshot) -> Vec<AnyElement> {
+pub(super) fn dm_list(snap: &AppSnapshot) -> Vec<AnyElement> {
     let known: Vec<&PeerState> = snap.known_peers().collect();
     if known.is_empty() {
         // A `<p class="voice-hint">` in the old markup: its own margins plus the padding.
@@ -175,7 +175,8 @@ fn dm_list(snap: &AppSnapshot) -> Vec<AnyElement> {
             )
             .into_any_element()];
     }
-    let current = snap.v.dm.as_deref();
+    // Orbit lists them under the channels, where the last DM is not the open one.
+    let current = snap.v.dm.as_deref().filter(|_| snap.v.view == View::Dms);
     groups(vec![div()
         .child(group_head("Conversations", known.len(), None))
         .children(
@@ -292,6 +293,7 @@ fn dm_row(snap: &AppSnapshot, p: &PeerState, current: bool) -> AnyElement {
             snap.app
                 .listener(move |app, _: &ClickEvent, window, cx| app.open_dm(&id, window, cx)),
         )
+        .test_support()
         .into_any_element()
 }
 
@@ -473,7 +475,7 @@ fn voice_peer(snap: &AppSnapshot, who: VoicePeer, window: &mut Window, cx: &mut 
 
 /// The one glyph after a name in the call: deafened (which implies muted) shows only the
 /// headset, their own mute the mic, and a peer only we turned down to 0 the speaker.
-fn mute_glyph(deafened: bool, muted: bool, muted_for_you: bool) -> Option<Icon> {
+pub(super) fn mute_glyph(deafened: bool, muted: bool, muted_for_you: bool) -> Option<Icon> {
     if deafened {
         Some(Icon::HeadOff)
     } else if muted {
@@ -547,10 +549,6 @@ fn self_row(snap: &AppSnapshot, narrow: bool, window: &mut Window, cx: &mut App)
     } else {
         "Online"
     };
-    let muted = s.voice.muted;
-    let deafened = s.voice.deafened;
-    let dnd = s.do_not_disturb;
-    let ui = snap.ui.clone();
     let btn = |id: &'static str, icon: Icon, pressed: bool, title: &'static str| {
         div()
             .id(id)
@@ -579,7 +577,6 @@ fn self_row(snap: &AppSnapshot, narrow: bool, window: &mut Window, cx: &mut App)
             })
             .child(icon.size(18.))
     };
-    let (u1, u3, u4) = (ui.clone(), ui.clone(), ui);
     div()
         .flex()
         .items_center()
@@ -620,42 +617,50 @@ fn self_row(snap: &AppSnapshot, narrow: bool, window: &mut Window, cx: &mut App)
                 .flex()
                 .flex_none()
                 .gap(px(2.))
-                .child(
-                    btn(
-                        "btn-mic",
-                        if muted { Icon::MicOff } else { Icon::Mic },
-                        muted,
-                        if muted {
-                            "Unmute microphone"
-                        } else {
-                            "Mute microphone"
-                        },
-                    )
-                    .on_click(move |_: &ClickEvent, _, _| commands::set_muted(&u1, !muted)),
-                )
-                .child(
-                    btn(
-                        "btn-deaf",
-                        if deafened { Icon::HeadOff } else { Icon::Head },
-                        deafened,
-                        if deafened { "Undeafen" } else { "Deafen" },
-                    )
-                    .on_click(move |_: &ClickEvent, _, _| commands::set_deafened(&u3, !deafened)),
-                )
-                .child(
-                    btn(
-                        "btn-dnd",
-                        Icon::Moon,
-                        dnd,
-                        if dnd {
-                            "Turn off do not disturb"
-                        } else {
-                            "Do not disturb"
-                        },
-                    )
-                    .on_click(move |_: &ClickEvent, _, _| commands::set_do_not_disturb(&u4, !dnd)),
-                ),
+                .children(voice_toggles(snap, btn)),
         )
+}
+
+/// Mic, deafen and do-not-disturb, drawn by `btn` (id, icon, switched off now, tooltip).
+pub(super) fn voice_toggles(
+    snap: &AppSnapshot,
+    btn: impl Fn(&'static str, Icon, bool, &'static str) -> Stateful<Div>,
+) -> [Stateful<Div>; 3] {
+    let muted = snap.s.voice.muted;
+    let deafened = snap.s.voice.deafened;
+    let dnd = snap.s.do_not_disturb;
+    let (u1, u3, u4) = (snap.ui.clone(), snap.ui.clone(), snap.ui.clone());
+    [
+        btn(
+            "btn-mic",
+            if muted { Icon::MicOff } else { Icon::Mic },
+            muted,
+            if muted {
+                "Unmute microphone"
+            } else {
+                "Mute microphone"
+            },
+        )
+        .on_click(move |_: &ClickEvent, _, _| commands::set_muted(&u1, !muted)),
+        btn(
+            "btn-deaf",
+            if deafened { Icon::HeadOff } else { Icon::Head },
+            deafened,
+            if deafened { "Undeafen" } else { "Deafen" },
+        )
+        .on_click(move |_: &ClickEvent, _, _| commands::set_deafened(&u3, !deafened)),
+        btn(
+            "btn-dnd",
+            Icon::Moon,
+            dnd,
+            if dnd {
+                "Turn off do not disturb"
+            } else {
+                "Do not disturb"
+            },
+        )
+        .on_click(move |_: &ClickEvent, _, _| commands::set_do_not_disturb(&u4, !dnd)),
+    ]
 }
 
 #[cfg(test)]

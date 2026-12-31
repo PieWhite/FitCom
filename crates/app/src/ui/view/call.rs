@@ -89,6 +89,31 @@ pub fn render_panel(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> An
                 .on_click(move |_: &ClickEvent, _, _| commands::set_joined(&u_leave, false)),
         );
 
+    let lines = lines(snap);
+    div()
+        .id("call-bar")
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .mx(px(8.))
+        .mt(px(8.))
+        .p(px(8.))
+        .rounded(theme::RADIUS_FIELD)
+        .border_1()
+        .border_color(theme::BORDER)
+        .child(head)
+        .child(toolbar(snap))
+        .when_some(game_btn(snap), |d, b| d.child(b))
+        .when(!lines.is_empty(), |d| {
+            d.child(div().flex().flex_col().children(lines))
+        })
+        .test_support()
+        .into_any_element()
+}
+
+/// One quiet line per screen you share, with its switches and its own stop, and per Spotify
+/// in the call.
+pub(super) fn lines(snap: &AppSnapshot) -> Vec<AnyElement> {
     let mut lines: Vec<AnyElement> = Vec::new();
     // Each shared screen with its own stop, as in Discord, besides the toggle above.
     for st in snap
@@ -171,7 +196,7 @@ pub fn render_panel(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> An
         );
     }
     // Everyone in the call hears it without a click, so the line only says what plays.
-    for p in &others {
+    for p in snap.call_peers() {
         let Some(m) = &p.music else { continue };
         lines.push(
             line(Icon::Music, &format!("{} plays ", p.name), &m.title, "")
@@ -199,30 +224,29 @@ pub fn render_panel(snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> An
         );
     }
 
-    div()
-        .id("call-bar")
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .mx(px(8.))
-        .mt(px(8.))
-        .p(px(8.))
-        .rounded(theme::RADIUS_FIELD)
-        .border_1()
-        .border_color(theme::BORDER)
-        .child(head)
-        .child(toolbar(snap))
-        .when_some(game_btn(snap), |d, b| d.child(b))
-        .when(!lines.is_empty(), |d| {
-            d.child(div().flex().flex_col().children(lines))
-        })
-        .test_support()
-        .into_any_element()
+    lines
 }
 
-/// Camera, screen share and Spotify, in equal widths. Share and Spotify show their crossed
-/// glyph while on: the next click stops. Drawing lives in Settings → Video.
+/// Camera, screen share and Spotify, in equal widths.
 fn toolbar(snap: &AppSnapshot) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .children(media_buttons(snap, dk_btn).map(|el| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(el.w_full().h(px(36.)).test_support())
+        }))
+}
+
+/// Camera, screen share and Spotify, drawn by `btn` (id, icon, on now). Share and Spotify show
+/// their crossed glyph while on: the next click stops. Drawing lives in Settings → Video.
+pub(super) fn media_buttons(
+    snap: &AppSnapshot,
+    btn: impl Fn(&'static str, Icon, bool) -> gpui_kit::Stateful<Div>,
+) -> [gpui_kit::Stateful<Div>; 3] {
     let camera = snap.own_camera().is_some();
     let spotify = snap.own_music().is_some();
     // Screens only: the camera has its own button, so it must not count as "sharing".
@@ -236,7 +260,7 @@ fn toolbar(snap: &AppSnapshot) -> Div {
     let (u_cam, u_spot) = (snap.ui.clone(), snap.ui.clone());
 
     let share = if screens.is_empty() {
-        dk_btn("call-share", Icon::Monitor, false)
+        btn("call-share", Icon::Monitor, false)
             .tooltip(tooltip("Share screen"))
             .on_click(
                 snap.app
@@ -244,7 +268,7 @@ fn toolbar(snap: &AppSnapshot) -> Div {
             )
     } else {
         let ui = snap.ui.clone();
-        dk_btn("call-share", Icon::MonitorOff, true)
+        btn("call-share", Icon::MonitorOff, true)
             .tooltip(tooltip("Stop sharing"))
             .on_click(move |_: &ClickEvent, _, _| {
                 for stream in &screens {
@@ -253,48 +277,36 @@ fn toolbar(snap: &AppSnapshot) -> Div {
             })
     };
 
-    let cell = |el: gpui_kit::Stateful<Div>| {
-        div()
-            .flex_1()
-            .min_w_0()
-            .child(el.w_full().h(px(36.)).test_support())
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .child(cell(
-            dk_btn(
-                "call-cam",
-                if camera { Icon::Cam } else { Icon::CamOff },
-                camera,
-            )
-            .tooltip(tooltip(if camera {
-                "Turn the camera off"
-            } else {
-                "Turn the camera on"
-            }))
-            .on_click(move |_: &ClickEvent, _, _| commands::set_camera(&u_cam, !camera)),
-        ))
-        .child(cell(share))
-        .child(cell(
-            dk_btn(
-                "call-spotify",
-                if spotify { Icon::MusicOff } else { Icon::Music },
-                spotify,
-            )
-            .tooltip(tooltip(if spotify {
-                "Stop sending Spotify to the call"
-            } else {
-                "Everyone in the call hears your Spotify, and only that"
-            }))
-            .on_click(move |_: &ClickEvent, _, _| commands::set_spotify(&u_spot, !spotify)),
-        ))
+    [
+        btn(
+            "call-cam",
+            if camera { Icon::Cam } else { Icon::CamOff },
+            camera,
+        )
+        .tooltip(tooltip(if camera {
+            "Turn the camera off"
+        } else {
+            "Turn the camera on"
+        }))
+        .on_click(move |_: &ClickEvent, _, _| commands::set_camera(&u_cam, !camera)),
+        share,
+        btn(
+            "call-spotify",
+            if spotify { Icon::MusicOff } else { Icon::Music },
+            spotify,
+        )
+        .tooltip(tooltip(if spotify {
+            "Stop sending Spotify to the call"
+        } else {
+            "Everyone in the call hears your Spotify, and only that"
+        }))
+        .on_click(move |_: &ClickEvent, _, _| commands::set_spotify(&u_spot, !spotify)),
+    ]
 }
 
 /// "Stream <game>" while a game is in front and no screen is shared yet: one click shares
 /// that game's window, without the picker.
-fn game_btn(snap: &AppSnapshot) -> Option<impl IntoElement> {
+pub(super) fn game_btn(snap: &AppSnapshot) -> Option<impl IntoElement> {
     let game = snap.s.me.playing.as_ref()?;
     if snap.sharing_self() {
         return None;
@@ -394,9 +406,11 @@ pub fn control_banner(snap: &AppSnapshot) -> Option<AnyElement> {
             .gap(px(6.))
             .px(px(16.))
             .py(px(8.))
-            .bg(theme::BG_SELECTED)
-            .border_b_1()
-            .border_color(theme::BORDER)
+            .when(!theme::orbit(), |d| {
+                d.bg(theme::BG_SELECTED)
+                    .border_b_1()
+                    .border_color(theme::BORDER)
+            })
             .children(rows)
             .test_support()
             .into_any_element()
@@ -470,7 +484,14 @@ fn control_row(snap: &AppSnapshot, st: &OwnStreamState) -> Option<AnyElement> {
                     .text_color(theme::TEXT_STRONG)
                     .child(Icon::Pointer.size(16.)),
             )
-            .child(div().flex_1().min_w_0().truncate().child(message))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    // Orbit's banner is narrow; who asks for what has to stay readable.
+                    .when(!theme::orbit(), |d| d.truncate())
+                    .child(message),
+            )
             .children(buttons)
             .into_any_element(),
     )

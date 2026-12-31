@@ -16,6 +16,7 @@ use super::super::commands;
 use super::super::icons::Icon;
 use super::super::state::{OwnStreamState, StreamState};
 use super::super::theme::{self, c};
+use super::orbit::Geo;
 use super::widgets::{icon_btn, live_pill, tooltip};
 use super::{AppHandle, AppSnapshot, PaneInit};
 use gpui_kit::{
@@ -88,7 +89,7 @@ pub fn tiles(streams: &[StreamState], own_streams: &[OwnStreamState], call: &[&s
 }
 
 impl Render for StripPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(snap) = self.app.snapshot(cx) else {
             return div().into_any_element();
         };
@@ -97,6 +98,10 @@ impl Render for StripPane {
         if tiles.is_empty() {
             return div().into_any_element();
         }
+        let width = match theme::orbit() {
+            true => Geo::of(&snap, window).tile(tiles.len()).0,
+            false => 240.,
+        };
         let thumbs = self.thumbs.read(cx);
         let rendered: Vec<_> = tiles
             .into_iter()
@@ -105,7 +110,7 @@ impl Render for StripPane {
                 let image = thumbs
                     .get(&t.key)
                     .filter(|_| t.watching || t.peer.is_none());
-                render_tile(&snap, t, image)
+                render_tile(&snap, t, image, width)
             })
             .collect();
         div()
@@ -114,10 +119,14 @@ impl Render for StripPane {
             .flex_none()
             .min_w_0()
             .gap(px(12.))
-            .px(px(28.))
-            .py(px(14.))
-            .border_b_1()
-            .border_color(theme::BORDER)
+            .map(|d| match theme::orbit() {
+                true => d.max_w_full().occlude(),
+                false => d
+                    .px(px(28.))
+                    .py(px(14.))
+                    .border_b_1()
+                    .border_color(theme::BORDER),
+            })
             .overflow_x_scroll()
             .children(rendered)
             .test_support()
@@ -125,17 +134,26 @@ impl Render for StripPane {
     }
 }
 
-/// `.tile` is 240px including its 1px frame.
-const TILE_INNER_W: f32 = 238.;
+const FOOT_H: f32 = 46.;
 
-fn render_tile(snap: &AppSnapshot, t: Tile, image: Option<Arc<RenderImage>>) -> impl IntoElement {
+fn render_tile(
+    snap: &AppSnapshot,
+    t: Tile,
+    image: Option<Arc<RenderImage>>,
+    width: f32,
+) -> impl IntoElement {
+    let inner = width - 2.;
     let icon = if t.camera { Icon::Cam } else { Icon::Monitor };
     let kind = if t.camera { "camera" } else { "screen" };
     let well = || {
         div()
-            .w(px(TILE_INNER_W))
-            .h(px(TILE_INNER_W * 9. / 16.))
+            .w(px(inner))
+            .h(px(inner * 9. / 16.))
             .bg(theme::BG_WELL)
+            // The tile clips squarely, which shows at Orbit's rounder corners.
+            .when(theme::orbit(), |d| {
+                d.rounded(theme::RADIUS_CARD).pb(px(FOOT_H))
+            })
             .flex()
             .flex_col()
             .items_center()
@@ -151,9 +169,10 @@ fn render_tile(snap: &AppSnapshot, t: Tile, image: Option<Arc<RenderImage>>) -> 
     let picture = match image {
         // An explicit height: `img` turns an auto height into the frame's own, not 16:9.
         Some(image) => img(image)
-            .w(px(TILE_INNER_W))
-            .h(px(TILE_INNER_W * 9. / 16.))
+            .w(px(inner))
+            .h(px(inner * 9. / 16.))
             .object_fit(ObjectFit::Cover)
+            .when(theme::orbit(), |i| i.rounded(theme::RADIUS_CARD))
             .bg(theme::BG_WELL)
             .into_any_element(),
         None if t.watching || t.peer.is_none() => well().into_any_element(),
@@ -212,7 +231,7 @@ fn render_tile(snap: &AppSnapshot, t: Tile, image: Option<Arc<RenderImage>>) -> 
     div()
         .id(SharedString::from(format!("tile-{}", t.key)))
         .relative()
-        .w(px(TILE_INNER_W + 2.))
+        .w(px(width))
         .flex_none()
         .overflow_hidden()
         .rounded(theme::RADIUS_CARD)
@@ -230,11 +249,20 @@ fn render_tile(snap: &AppSnapshot, t: Tile, image: Option<Arc<RenderImage>>) -> 
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .h(px(46.))
+                .h(px(FOOT_H))
                 .pl(px(12.))
                 .pr(px(8.))
-                .border_t_1()
-                .border_color(theme::BORDER)
+                .map(|d| match theme::orbit() {
+                    // Over the picture, which is the whole tile here.
+                    true => d
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .rounded_b(theme::RADIUS_CARD)
+                        .bg(theme::BG_FLOAT),
+                    false => d.border_t_1().border_color(theme::BORDER),
+                })
                 .text_size(px(13.))
                 .text_color(theme::TEXT)
                 .child(

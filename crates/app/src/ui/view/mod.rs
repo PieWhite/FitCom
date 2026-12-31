@@ -32,6 +32,7 @@ pub mod format;
 pub mod krillion;
 pub mod markup;
 pub mod members;
+mod orbit;
 pub mod rail;
 pub mod settings;
 pub mod status;
@@ -48,12 +49,12 @@ use super::state::{
     ChannelState, OpRef, OwnStreamState, PeerState, Presence, Recap, StreamState, TimelineItem,
     UiState,
 };
-use super::theme;
+use super::theme::{self, c};
 use super::Ui;
 use gpui_kit::{
-    deferred, div, prelude::FluentBuilder, relative, AnyWindowHandle, App, AppContext, Context,
-    Entity, ExternalPaths, FocusHandle, InteractiveElement, IntoElement, KeyBinding, ParentElement,
-    Render, StyleRefinement, Styled, Task, WeakEntity, Window,
+    deferred, div, prelude::FluentBuilder, relative, AnyElement, AnyWindowHandle, App, AppContext,
+    Context, Entity, ExternalPaths, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement, Render, StyleRefinement, Styled, Task, WeakEntity, Window,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -192,6 +193,10 @@ pub enum Overlay {
     Drop,
     /// The `+` menu.
     Plus,
+    /// Orbit: the list of channels and direct messages, in place of the timeline.
+    Conversations,
+    /// Orbit: who is offline, under their button at the top of the scene.
+    Away,
 }
 
 /// The chip above the composer while a reply is being written.
@@ -385,6 +390,8 @@ pub struct ViewState {
     pub unread_at_open: usize,
     /// The general channel group is collapsed.
     pub collapsed: bool,
+    /// Orbit: the conversation takes more of the window than it needs.
+    pub wide_chat: bool,
     /// The clip hotkey box is listening for a combination.
     pub hotkey_wait: bool,
     pub dialog: Option<Dialog>,
@@ -424,6 +431,7 @@ impl Default for ViewState {
             focused: true,
             unread_at_open: 0,
             collapsed: false,
+            wide_chat: false,
             hotkey_wait: false,
             dialog: None,
             wordle_typed: String::new(),
@@ -624,6 +632,8 @@ pub struct AppView {
     /// The width side of the narrow rule last applied (`applyWidth`).
     was_narrow: Option<bool>,
     drop_hover: bool,
+    /// The blurred ground of Orbit's panel.
+    glass: orbit::Glass,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -656,6 +666,9 @@ impl AppView {
             thumbs: mut thumbs_rx,
         } = feeds;
         let s = state_rx.borrow_and_update().clone();
+        if theme::current() != s.theme {
+            theme::apply(s.theme, cx);
+        }
         let first_meters: MeterReadings = meters_rx.borrow_and_update().clone();
         let first_thumbs: Arc<ThumbMap> = thumbs_rx.borrow_and_update().clone();
         meters.update(cx, |m, cx| m.set(first_meters, cx));
@@ -735,6 +748,7 @@ impl AppView {
             composer_key: "general".into(),
             was_narrow: None,
             drop_hover: false,
+            glass: orbit::Glass::default(),
             _tasks: tasks,
             _subscriptions: subscriptions,
         };
@@ -800,6 +814,11 @@ impl AppView {
     fn apply_state(&mut self, next: Arc<UiState>, window: &mut Window, cx: &mut Context<Self>) {
         let previous = std::mem::replace(&mut self.s, next);
         let before = active_channel(&self.v);
+        if theme::current() != self.s.theme {
+            theme::apply(self.s.theme, cx);
+            // Cached panes and the kit's own components too.
+            window.refresh();
+        }
 
         // A conversation that disappeared (a sub-channel someone removed) must not leave
         // the window pointing at nothing.
@@ -921,6 +940,15 @@ impl AppView {
         self.v_mut().view = View::Settings;
         self.load_for_tab(self.v.settings_tab);
         cx.notify();
+    }
+
+    /// Orbit's Back in the settings: to the conversation that was open.
+    pub fn leave_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.composer_key.starts_with("dm:") {
+            self.show_dms(window, cx);
+        } else {
+            self.show_channels(window, cx);
+        }
     }
 
     /// A settings tab, with what it needs loaded the way the old tab click did: devices
@@ -1272,17 +1300,14 @@ fn cached<V: Render>(pane: &Entity<V>) -> impl IntoElement {
     pane.clone().cached(StyleRefinement::default().size_full())
 }
 
-impl Render for AppView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // An external drag that left the window, or was cancelled, ends without a drop.
-        if self.drop_hover && !cx.has_active_drag() {
-            self.drop_hover = false;
-            if self.v.overlay == Overlay::Drop {
-                self.v_mut().overlay = Overlay::None;
-            }
-        }
-
-        let snap = self.snapshot();
+impl AppView {
+    /// The areas of Classic, top to bottom.
+    fn classic(
+        &mut self,
+        snap: &AppSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
         let width = window.viewport_size().width;
         let chan_w = if width <= theme::NARROW_CHANNELS {
             theme::CHAN_W_NARROW
@@ -1300,12 +1325,12 @@ impl Render for AppView {
             .flex()
             .flex_col()
             .bg(theme::BG_CANVAS)
-            .child(timeline::render_head(&snap, window, cx))
+            .child(timeline::render_head(snap, window, cx))
             .child(self.panes.strip.clone())
             .child(div().flex_1().min_h_0().child(cached(&self.panes.timeline)))
             .child(self.panes.composer.clone())
             .when(snap.drop_active, |d| {
-                d.child(composer::render_drop_overlay(&snap, window, cx))
+                d.child(composer::render_drop_overlay(snap, window, cx))
             });
 
         let body = div()
@@ -1313,7 +1338,7 @@ impl Render for AppView {
             .min_h_0()
             .flex()
             .flex_row()
-            .child(rail::render(&snap, window, cx))
+            .child(rail::render(snap, window, cx))
             .when(!settings, |d| {
                 d.child(
                     div()
@@ -1343,6 +1368,77 @@ impl Render for AppView {
                 )
             });
 
+        let mut parts = vec![titlebar::render(snap, window, cx)];
+        parts.extend(call::control_banner(snap));
+        parts.push(body.into_any_element());
+        parts.push(status::render(snap, window, cx));
+        parts
+    }
+
+    /// The areas of Orbit, back to front; each places itself.
+    fn orbit(
+        &mut self,
+        snap: &AppSnapshot,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let geo = orbit::Geo::of(snap, window);
+        // The strip at the top goes under the scene: it drags the window, and the people who
+        // wait in it have to stay clickable.
+        let mut parts = vec![orbit::sky(&geo), orbit::top_edge(snap, &geo, window, cx)];
+        if snap.v.view == View::Settings {
+            let pane = cached(&self.panes.settings);
+            parts.push(orbit::settings(&geo, &mut self.glass, pane, window, cx));
+        } else {
+            let friends = div().absolute().top_0().left_0().size_full();
+            parts.push(
+                friends
+                    .child(cached(&self.panes.members))
+                    .into_any_element(),
+            );
+            parts.push(orbit::foot(
+                snap,
+                &geo,
+                self.panes.strip.clone(),
+                window,
+                cx,
+            ));
+            let timeline = div()
+                .size_full()
+                .child(cached(&self.panes.timeline))
+                .when(snap.drop_active, |d| {
+                    d.child(composer::render_drop_overlay(snap, window, cx))
+                });
+            parts.push(orbit::conversation(
+                snap,
+                &geo,
+                &mut self.glass,
+                timeline,
+                self.panes.composer.clone(),
+                window,
+                cx,
+            ));
+        }
+        parts.extend(orbit::banner(snap, &geo));
+        parts
+    }
+}
+
+impl Render for AppView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // An external drag that left the window, or was cancelled, ends without a drop.
+        if self.drop_hover && !cx.has_active_drag() {
+            self.drop_hover = false;
+            if self.v.overlay == Overlay::Drop {
+                self.v_mut().overlay = Overlay::None;
+            }
+        }
+
+        let snap = self.snapshot();
+        let parts = match theme::current() {
+            theme::ThemeId::Classic => self.classic(&snap, window, cx),
+            theme::ThemeId::Orbit => self.orbit(&snap, window, cx),
+        };
         let dialog = snap.v.dialog.clone();
         div()
             .id("fitcom")
@@ -1355,15 +1451,12 @@ impl Render for AppView {
             .size_full()
             .flex()
             .flex_col()
-            .bg(theme::BG_CANVAS)
+            .bg(c::VOID)
             .text_color(theme::TEXT)
             .font_family(theme::UI_FONT)
             .text_size(theme::BASE_TEXT)
             .line_height(relative(theme::BASE_LINE_HEIGHT))
-            .child(titlebar::render(&snap, window, cx))
-            .when_some(call::control_banner(&snap), |d, banner| d.child(banner))
-            .child(body)
-            .child(status::render(&snap, window, cx))
+            .children(parts)
             .when_some(dialog, |d, dialog| {
                 d.child(
                     deferred(dialogs::render_dialog(&snap, &dialog, window, cx)).with_priority(2),

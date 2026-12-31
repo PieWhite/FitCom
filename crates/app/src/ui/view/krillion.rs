@@ -25,8 +25,8 @@ use gpui_kit::{
     canvas, div, point, prelude::FluentBuilder, px, relative, size, AnyElement, App, AppContext,
     BorderStyle, Bounds, ClickEvent, Context, Corners, Div, Edges, Entity, Focusable, FontWeight,
     HighlightStyle, Hsla, InteractiveElement, IntoElement, KeyDownEvent, PaintQuad, ParentElement,
-    Pixels, Render, Rgba, SharedString, StatefulInteractiveElement, Styled, StyledText,
-    Subscription, Task, Window,
+    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, StyledText, Subscription,
+    Task, Window,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -42,7 +42,7 @@ static PLUNGE_READY: AtomicBool = AtomicBool::new(true);
 
 // ------------------------------------------------------------------ tier visuals & depths
 
-fn tier_colour(code: u8) -> Rgba {
+fn tier_colour(code: u8) -> theme::Tint {
     match Tier::van_code(code) {
         Tier::Miss => theme::KRL_MISS,
         Tier::Plankton => theme::KRL_PLANKTON,
@@ -55,7 +55,7 @@ fn tier_colour(code: u8) -> Rgba {
 }
 
 /// Text colour on a filled tier chip.
-fn on_tier(code: u8) -> Rgba {
+fn on_tier(code: u8) -> theme::Tint {
     match Tier::van_code(code) {
         Tier::Miss => theme::TEXT_MUTED,
         Tier::Plankton => theme::TEXT_STRONG,
@@ -220,7 +220,7 @@ struct Fish {
     vx: f32,
     size: f32,
     phase: f32,
-    color: Rgba,
+    color: theme::Tint,
     alpha: f32,
     /// Temporary swarm fish (Too Clever) vanish once off-screen; ambient fish wrap around.
     temporary: bool,
@@ -235,7 +235,7 @@ struct Particle {
     radius: f32,
     age: f32,
     life: f32,
-    color: Rgba,
+    color: theme::Tint,
 }
 
 #[derive(Clone, Copy)]
@@ -245,7 +245,7 @@ struct Ring {
     age: f32,
     life: f32,
     max_r: f32,
-    color: Rgba,
+    color: theme::Tint,
 }
 
 #[derive(Clone, Copy)]
@@ -370,7 +370,7 @@ struct KrillionStage {
     particles: Vec<Particle>,
     rings: Vec<Ring>,
     tier_flash: [f32; 6],
-    wash_color: Rgba,
+    wash_color: theme::Tint,
     wash_alpha: f32,
     /// Damped horizontal shake timer on reject or heavy landing (`< 0.65s`).
     reject_age: f32,
@@ -471,7 +471,7 @@ impl KrillionStage {
         }
     }
 
-    fn spawn_ring(&mut self, x: f32, y: f32, max_r: f32, life: f32, color: Rgba) {
+    fn spawn_ring(&mut self, x: f32, y: f32, max_r: f32, life: f32, color: theme::Tint) {
         if self.rings.len() < 20 {
             self.rings.push(Ring {
                 x,
@@ -484,7 +484,7 @@ impl KrillionStage {
         }
     }
 
-    fn spawn_burst(&mut self, x: f32, y: f32, count: usize, speed: f32, color: Rgba) {
+    fn spawn_burst(&mut self, x: f32, y: f32, count: usize, speed: f32, color: theme::Tint) {
         for _ in 0..count {
             if self.particles.len() >= 180 {
                 self.particles.remove(0);
@@ -738,7 +738,7 @@ impl KrillionStage {
             // Advance slower choreographed plunge
             let mut impact_event: Option<(Tier, f32)> = None;
             let mut crossed_lines: Vec<(usize, Tier, f32)> = Vec::new();
-            let mut trail_drop: Option<(f32, f32, Rgba)> = None;
+            let mut trail_drop: Option<(f32, f32, theme::Tint)> = None;
             let mut trigger_swarm = false;
 
             if let Some(p) = &mut self.plunge {
@@ -1044,7 +1044,7 @@ struct StageFrame {
     particles: Vec<Particle>,
     rings: Vec<Ring>,
     tier_flash: [f32; 6],
-    wash_color: Rgba,
+    wash_color: theme::Tint,
     wash_alpha: f32,
 }
 
@@ -1131,7 +1131,7 @@ fn paint_fish(ox: f32, oy: f32, w: f32, h: f32, fish: &Fish, clock_s: f32, windo
 fn paint_diver(
     cx: f32,
     cy: f32,
-    col: Rgba,
+    col: theme::Tint,
     clock_s: f32,
     diving: bool,
     celebrating: bool,
@@ -1239,7 +1239,7 @@ fn paint_stage(bounds: Bounds<Pixels>, f: &StageFrame, window: &mut Window) {
     let h = f32::from(bounds.size.height).max(1.0);
 
     // 1. Layered ocean depth strata (strictly Design B `c::*` palette at low alpha).
-    let bands: [(f32, f32, Rgba, f32); 5] = [
+    let bands: [(f32, f32, theme::Tint, f32); 5] = [
         (0.00, 0.20, c::SKY, 0.065),
         (0.20, 0.36, c::SKY, 0.040),
         (0.36, 0.58, c::SKY, 0.022),

@@ -279,6 +279,8 @@ pub struct Snapshot {
     pub push_to_talk: PushToTalkConfig,
     /// Meesturen welk spel er vooraan staat (`Config::share_activity`).
     pub deel_activiteit: bool,
+    /// Het uiterlijk van het venster (`Config::theme`).
+    pub thema: String,
     /// Live account preferences, also used by the window close handler.
     pub autostart: bool,
     pub minimize_to_tray: bool,
@@ -371,6 +373,8 @@ pub enum UiCommand {
     ZetStatus(u8),
     /// "Speelt X" meesturen aan of uit; wordt weggeschreven naar `config.toml`.
     ZetActiviteitDelen(bool),
+    /// Het uiterlijk van het venster; de naam gaat naar `config.toml`.
+    ZetThema(String),
     /// Apply startup registration and persist the account preferences.
     ZetAutostart(bool),
     ZetMinimizeToTray(bool),
@@ -2675,6 +2679,12 @@ impl Engine {
                     self.fout = Some(format!("config opslaan: {e:#}"));
                 }
             }
+            UiCommand::ZetThema(naam) => {
+                self.cfg.theme = naam;
+                if let Err(e) = self.cfg.save(&self.config_path) {
+                    self.fout = Some(format!("config opslaan: {e:#}"));
+                }
+            }
             UiCommand::ZetActiviteitDelen(aan) => {
                 if self.cfg.share_activity != aan {
                     self.cfg.share_activity = aan;
@@ -4198,6 +4208,7 @@ impl Engine {
             geluid: self.cfg.sound.clone(),
             push_to_talk: self.cfg.push_to_talk.clone(),
             deel_activiteit: self.cfg.share_activity,
+            thema: self.cfg.theme.clone(),
             eigen_spel: self.speelt_rust.huidig().map(str::to_owned),
             tekenen: self.cfg.allow_drawing,
             bedienen: self.cfg.allow_remote_control && BEDIENEN_KAN,

@@ -48,7 +48,7 @@ pub(super) fn render_row(ctx: &RowCtx, ix: usize, window: &mut Window, cx: &mut 
             TimelineItem::Clip { .. } => div()
                 .w_full()
                 .max_w(px(440.))
-                .ml(px(28.))
+                .ml(theme::GUTTER)
                 .mt(px(6.))
                 .mb(px(2.))
                 .child(attachment::render_clip_card(&ctx.snap, item))
@@ -67,7 +67,7 @@ fn day_line(day: String) -> Div {
         .gap(px(12.))
         .mt(px(22.))
         .mb(px(18.))
-        .mx(px(28.))
+        .mx(theme::GUTTER)
         .font_family(theme::MONO_FONT)
         .text_size(theme::LABEL_TEXT)
         .text_color(theme::TEXT_MUTED)
@@ -84,7 +84,7 @@ fn new_line() -> Div {
         .gap(px(14.))
         .mt(px(22.))
         .mb(px(18.))
-        .mx(px(28.))
+        .mx(theme::GUTTER)
         .text_size(theme::LABEL_TEXT)
         .text_color(theme::ACCENT)
         .child(div().flex_1().h(px(1.)).bg(theme::ACCENT).opacity(0.5))
@@ -219,7 +219,7 @@ fn render_message(
                     div()
                         .text_size(px(14.))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme::TEXT_STRONG)
+                        .text_color(theme::author_colour(who.avatar))
                         .child(author_name.clone()),
                 )
                 .child(
@@ -261,7 +261,7 @@ fn render_message(
         .flex()
         .flex_row()
         .gap(px(14.))
-        .px(px(28.))
+        .px(theme::GUTTER)
         .py(px(if grouped { 1. } else { 2. }))
         .when(!grouped, |d| d.mt(px(14.)))
         .when(hovered, |d| d.bg(theme::BG_MSG_HOVER))
@@ -556,7 +556,8 @@ fn emoji_bar(ctx: &RowCtx, key: &SharedString, op: &OpRef) -> AnyElement {
             let op = op.clone();
             div()
                 .id(ElementId::Name(format!("{key}-emoji-{e}").into()))
-                .px(px(6.))
+                // All eight fit beside each other in Orbit's narrow conversation.
+                .px(px(if theme::orbit() { 3. } else { 6. }))
                 .py(px(4.))
                 .rounded(theme::RADIUS_CONTROL)
                 .text_size(px(16.))
@@ -613,7 +614,7 @@ fn actions(ctx: &RowCtx, ix: usize, item: &TimelineItem, key: &SharedString) -> 
         .id(ElementId::Name(format!("{key}-actions").into()))
         .absolute()
         .top(px(-12.))
-        .right(px(28.))
+        .right(theme::GUTTER)
         .flex()
         .p(px(1.))
         .bg(c::VOID)
@@ -732,7 +733,7 @@ fn actions(ctx: &RowCtx, ix: usize, item: &TimelineItem, key: &SharedString) -> 
 pub(super) fn render_dm_intro(ui: &Ui, peer: &PeerState) -> Div {
     div()
         .pt(px(6.))
-        .px(px(28.))
+        .px(theme::GUTTER)
         .pb(px(4.))
         .child(avatar(
             &peer.name,
@@ -747,6 +748,7 @@ pub(super) fn render_dm_intro(ui: &Ui, peer: &PeerState) -> Div {
                 .mt(px(10.))
                 .mb(px(4.))
                 .font_family(theme::DISPLAY_FONT)
+                .font_weight(theme::display_weight())
                 .text_size(theme::DISPLAY_TEXT)
                 .text_color(theme::TEXT_STRONG)
                 .child(peer.name.clone()),
@@ -780,7 +782,7 @@ pub(super) fn render_dm_empty(ui: &Ui, peer: &PeerState) -> Div {
         .child(
             div()
                 .mt(px(20.))
-                .mx(px(28.))
+                .mx(theme::GUTTER)
                 .text_size(px(13.))
                 .text_color(theme::TEXT_MUTED)
                 .child(format!(
@@ -820,6 +822,7 @@ pub(super) fn render_empty(name: &str) -> Div {
                     .child(
                         div()
                             .font_family(theme::DISPLAY_FONT)
+                            .font_weight(theme::display_weight())
                             .text_size(theme::DISPLAY_TEXT)
                             .text_color(theme::TEXT_STRONG)
                             .child(format!("#{name} is empty")),

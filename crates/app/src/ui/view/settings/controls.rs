@@ -16,7 +16,7 @@ use gpui_kit::component::select::{Select, SelectState};
 use gpui_kit::{
     div, font, prelude::FluentBuilder, px, relative, AnyElement, App, AppContext, ClickEvent,
     Context, Div, ElementId, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Pixels, RenderOnce, Rgba, SharedString, Stateful,
+    KeyDownEvent, ParentElement, Pixels, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, Styled, StyledText, TextRun, Window,
 };
 use std::rc::Rc;
@@ -215,10 +215,10 @@ impl RenderOnce for Rich {
         let mut text = String::new();
         let mut runs = Vec::with_capacity(self.runs.len());
         for (kind, piece) in &self.runs {
-            let (family, color, background) = match kind {
-                RunKind::Text => (theme::UI_FONT, theme::TEXT_MUTED, None),
-                RunKind::Mono => (theme::MONO_FONT, theme::TEXT_MUTED, None),
-                RunKind::Chip => (theme::MONO_FONT, theme::CODE_KEY, Some(c::LIFT)),
+            let (family, color, background): (SharedString, _, _) = match kind {
+                RunKind::Text => (theme::UI_FONT.into(), theme::TEXT_MUTED, None),
+                RunKind::Mono => (theme::CODE_FONT.into(), theme::TEXT_MUTED, None),
+                RunKind::Chip => (theme::CODE_FONT.into(), theme::CODE_KEY, Some(c::LIFT)),
             };
             runs.push(TextRun {
                 len: piece.len(),
@@ -262,7 +262,7 @@ pub fn rich_units(size: f32, pieces: &[Piece]) -> Div {
         }
         let run = match &pieces[i] {
             Piece::Text(_) => div().child(word.to_string()),
-            Piece::Mono(_) => div().font_family(theme::MONO_FONT).child(word.to_string()),
+            Piece::Mono(_) => div().font_family(theme::CODE_FONT).child(word.to_string()),
             Piece::Chip(_) => div()
                 .px(px(4.))
                 .py(px(1.))
@@ -331,7 +331,7 @@ pub fn code_inline(text: &str) -> Div {
         .border_color(theme::BORDER)
         .text_size(px(12.))
         .text_color(theme::CODE_KEY)
-        .font_family(theme::MONO_FONT)
+        .font_family(theme::CODE_FONT)
         .child(
             div().flex().flex_row().flex_wrap().children(
                 break_words(text)
@@ -388,7 +388,7 @@ pub fn note(pieces: &[Piece]) -> Div {
 
 /// A text box: 38px, hairline frame, void ground; on hover the frame goes to `hover_edge`
 /// (iron, or chrome while a box is listening).
-pub fn input_box(id: impl Into<ElementId>, hover_edge: Rgba) -> Stateful<Div> {
+pub fn input_box(id: impl Into<ElementId>, hover_edge: theme::Tint) -> Stateful<Div> {
     div()
         .id(id)
         .flex()

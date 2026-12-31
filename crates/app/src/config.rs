@@ -87,6 +87,11 @@ pub struct Config {
     #[serde(default = "default_share_activity")]
     pub share_activity: bool,
 
+    /// Het uiterlijk van het venster: `classic` of `orbit` (`ui::theme::ThemeId`). Een onbekende
+    /// naam, bijvoorbeeld van een nieuwere versie, is de standaard.
+    #[serde(default)]
+    pub theme: String,
+
     /// Mogen kijkers op je gedeelde scherm tekenen (beslissing 45). Standaard aan, zoals
     /// vóór deze instelling; uit wist alles wat er staat.
     #[serde(default = "waar")]
@@ -617,6 +622,7 @@ impl Config {
             clips: ClipsConfig::default(),
             push_to_talk: PushToTalkConfig::default(),
             share_activity: default_share_activity(),
+            theme: String::new(),
             allow_drawing: true,
             allow_remote_control: false,
             auto_popout: true,
@@ -997,6 +1003,24 @@ mod tests {
         assert!(!uit.share_activity);
         let terug: Config = toml::from_str(&toml::to_string_pretty(&uit).unwrap()).unwrap();
         assert!(!terug.share_activity);
+    }
+
+    /// Een oude config, en een thema dat deze versie niet kent, openen met de standaard; een
+    /// keuze overleeft opslaan-en-teruglezen.
+    #[test]
+    fn het_thema_valt_terug_op_de_standaard() {
+        use crate::ui::theme::ThemeId;
+        let lees = |regel: &str| -> Config {
+            toml::from_str(&format!("display_name = \"Alice\"\n{regel}")).unwrap()
+        };
+        assert_eq!(ThemeId::from_name(&lees("").theme), ThemeId::Classic);
+        assert_eq!(
+            ThemeId::from_name(&lees("theme = \"reef\"").theme),
+            ThemeId::Classic
+        );
+        let gezet = lees("theme = \"orbit\"");
+        let terug: Config = toml::from_str(&toml::to_string_pretty(&gezet).unwrap()).unwrap();
+        assert_eq!(ThemeId::from_name(&terug.theme), ThemeId::Orbit);
     }
 
     /// Een config van vóór deze instelling laat tekenen toe, zoals toen; uit overleeft

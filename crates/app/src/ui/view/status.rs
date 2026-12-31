@@ -92,7 +92,7 @@ fn link(
 /// The update chip, in the five shapes the update state can take. Only "ready" and the
 /// two answers are buttons; the running states are plain chips (hover still whitens the
 /// frame, as the stylesheet's rule did not care).
-fn update_chip(snap: &AppSnapshot) -> Option<AnyElement> {
+pub(super) fn update_chip(snap: &AppSnapshot) -> Option<AnyElement> {
     let pct =
         |received: u64, total: u64| (100.0 * received as f64 / total.max(1) as f64).round() as u64;
     let (icon, text, click, title): (Icon, String, Option<Click>, Option<String>) =

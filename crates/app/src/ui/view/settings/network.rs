@@ -48,7 +48,7 @@ impl SettingsPane {
                     // An `<input>` is 20 characters wide whatever `min-width` says.
                     input_box(id, theme::BORDER_HOVER)
                         .w(px(190.))
-                        .font_family(theme::MONO_FONT)
+                        .font_family(theme::CODE_FONT)
                         .child(value.to_string()),
                 )
         };
@@ -147,7 +147,7 @@ impl SettingsPane {
                         div()
                             .text_size(px(12.))
                             .text_color(theme::TEXT_MUTED)
-                            .font_family(theme::MONO_FONT)
+                            .font_family(theme::CODE_FONT)
                             .child(
                                 s.router
                                     .clone()
@@ -176,7 +176,7 @@ fn code_block(code: &str) -> Div {
         .border_color(theme::BORDER)
         .text_size(px(12.))
         .text_color(theme::CODE_KEY)
-        .font_family(theme::MONO_FONT)
+        .font_family(theme::CODE_FONT)
         .child(
             div().flex().flex_row().flex_wrap().children(
                 blocks
@@ -232,7 +232,7 @@ fn peer_row(
                     div()
                         .text_size(px(11.5))
                         .text_color(theme::TEXT_MUTED)
-                        .font_family(theme::MONO_FONT)
+                        .font_family(theme::CODE_FONT)
                         .child(address),
                 ),
         )
@@ -275,7 +275,7 @@ fn link(
     window: &mut Window,
     cx: &mut Context<SettingsPane>,
 ) -> Div {
-    let square = |fill: Option<gpui_kit::Rgba>, ring: bool| {
+    let square = |fill: Option<theme::Tint>, ring: bool| {
         div()
             .flex_none()
             .mt(px(7.))
@@ -312,7 +312,7 @@ fn link(
         .items_start()
         .gap(px(6.))
         .max_w(px(230.))
-        .font_family(theme::MONO_FONT)
+        .font_family(theme::CODE_FONT)
         .text_size(theme::LABEL_TEXT)
         .text_color(theme::TEXT_MUTED)
         .child(dot)

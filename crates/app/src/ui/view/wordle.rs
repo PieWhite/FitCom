@@ -156,7 +156,7 @@ fn pips(pattern: &str) -> Option<Div> {
     )
 }
 
-fn mark_colour(m: u8) -> gpui_kit::Rgba {
+fn mark_colour(m: u8) -> theme::Tint {
     match m {
         2 => theme::WDL_HIT,
         1 => theme::WDL_NEAR,
@@ -165,7 +165,7 @@ fn mark_colour(m: u8) -> gpui_kit::Rgba {
 }
 
 /// The letter on a marked square: void on green and amber, white on the hairline miss.
-fn on_mark(m: u8) -> gpui_kit::Rgba {
+fn on_mark(m: u8) -> theme::Tint {
     if m == 0 {
         theme::TEXT_STRONG
     } else {

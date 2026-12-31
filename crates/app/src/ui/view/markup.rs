@@ -525,7 +525,7 @@ fn render_code(
                 .py(px(8.))
                 .border_b_1()
                 .border_color(theme::BORDER)
-                .font_family(theme::MONO_FONT)
+                .font_family(theme::CODE_FONT)
                 .text_size(theme::LABEL_TEXT)
                 .text_color(theme::CODE_KEY)
                 .child(if info.is_empty() {
@@ -559,7 +559,7 @@ fn render_code(
                 .overflow_x_scroll()
                 .px(px(14.))
                 .py(px(12.))
-                .font_family(theme::MONO_FONT)
+                .font_family(theme::CODE_FONT)
                 .text_size(px(12.5))
                 .line_height(relative(1.6))
                 .text_color(theme::TEXT)

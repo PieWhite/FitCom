@@ -14,15 +14,42 @@ use super::super::icons::Icon;
 use super::super::theme;
 use super::AppSnapshot;
 use gpui_kit::{
-    div, prelude::FluentBuilder, px, AnyElement, App, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px, AnyElement, App, Div, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Stateful, StatefulInteractiveElement, Styled, Window,
 };
 
-pub fn render(_snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
-    let mac = cfg!(target_os = "macos");
+/// Lets `d` move the window: the OS hit-test on Windows, our own drag on macOS.
+pub(super) fn draggable(d: Stateful<Div>, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+    if !cfg!(target_os = "macos") {
+        return d.window_control_area(gpui_kit::WindowControlArea::Drag);
+    }
     // "The mouse went down on the strip and has not moved yet": the gpui-kit TitleBar
     // recipe: moving with the button held hands the drag to the window manager.
     let pressed = window.use_keyed_state("titlebar-pressed", cx, |_, _| false);
+    let down = pressed.clone();
+    let up = pressed.clone();
+    let moved = pressed;
+    d.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        down.update(cx, |p, _| *p = true)
+    })
+    .on_mouse_up(MouseButton::Left, move |_, _, cx| {
+        up.update(cx, |p, _| *p = false)
+    })
+    .on_mouse_move(move |_, window, cx| {
+        if moved.read(cx).to_owned() {
+            moved.update(cx, |p, _| *p = false);
+            window.start_window_move();
+        }
+    })
+    .on_click(|ev, window, _| {
+        if ev.click_count() == 2 {
+            window.titlebar_double_click();
+        }
+    })
+}
+
+pub fn render(_snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> AnyElement {
+    let mac = cfg!(target_os = "macos");
 
     // The wordmark: "Fit" in the display serif, "com" in mono, then the cursor bar. GPUI has
     // no baseline alignment, so the three sit on the bottom edge with the descent as margin.
@@ -64,47 +91,24 @@ pub fn render(_snap: &AppSnapshot, window: &mut Window, cx: &mut App) -> AnyElem
         } else {
             px(16.)
         })
-        .when(mac, |d| {
-            let down = pressed.clone();
-            let up = pressed.clone();
-            let moved = pressed.clone();
-            d.on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                down.update(cx, |p, _| *p = true)
-            })
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                up.update(cx, |p, _| *p = false)
-            })
-            .on_mouse_move(move |_, window, cx| {
-                if moved.read(cx).to_owned() {
-                    moved.update(cx, |p, _| *p = false);
-                    window.start_window_move();
-                }
-            })
-            .on_click(|ev, window, _| {
-                if ev.click_count() == 2 {
-                    window.titlebar_double_click();
-                }
-            })
-        })
-        .child(
+        .child(draggable(
             div()
                 .id("titlebar-drag")
                 .flex()
                 .flex_1()
                 .h_full()
                 .items_center()
-                .when(!mac, |d| {
-                    d.window_control_area(gpui_kit::WindowControlArea::Drag)
-                })
                 .child(brand),
-        )
+            window,
+            cx,
+        ))
         .when(!mac, |d| d.child(window_buttons()))
         .into_any_element()
 }
 
 /// 46×35, muted glyphs; hover lifts the button, the close button goes red.
 /// No click handlers on purpose: the OS acts on the hit-test area.
-fn window_buttons() -> impl IntoElement {
+pub(super) fn window_buttons() -> impl IntoElement {
     use gpui_kit::WindowControlArea as Area;
     let button = |id: &'static str, icon: Icon, area: Area, close: bool| {
         div()

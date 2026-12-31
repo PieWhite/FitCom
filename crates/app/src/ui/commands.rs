@@ -406,6 +406,12 @@ pub fn set_share_activity(ui: &Ui, on: bool) {
     send(ui, UiCommand::ZetActiviteitDelen(on));
 }
 
+/// The look of the window. Saved to `config.toml` by the engine; the window changes with the
+/// next state.
+pub fn set_theme(ui: &Ui, theme: crate::ui::theme::ThemeId) {
+    send(ui, UiCommand::ZetThema(theme.name().into()));
+}
+
 /// The in-game overlay of who is in the call, on or off. Saved to `config.toml` by the
 /// engine; the overlay itself follows from the next state update.
 pub fn set_overlay(ui: &Ui, on: bool) {

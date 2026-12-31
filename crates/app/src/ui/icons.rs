@@ -96,6 +96,8 @@ icons! {
     /// Remote control of a shared monitor (decision 54).
     Pointer => "pointer",
     Pin => "pin",
+    /// Send, in Orbit's message field.
+    Send => "send",
 }
 
 impl Icon {
@@ -108,7 +110,38 @@ impl Icon {
     }
 }
 
-/// The asset source for the whole app: our icons first, then gpui-kit's own bundle, which
+/// The pictures of the Orbit theme (rendered in Blender for this app).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// The ground of the window.
+    Planet,
+    /// The same, small and blurred: what shows through a glass panel.
+    Glass,
+    /// The same, for the choice in Settings.
+    Small,
+}
+
+impl Picture {
+    pub const ALL: [Picture; 3] = [Picture::Planet, Picture::Glass, Picture::Small];
+
+    pub fn path(self) -> &'static str {
+        match self {
+            Picture::Planet => "fitcom/orbit/planet.jpg",
+            Picture::Glass => "fitcom/orbit/planet-glass.jpg",
+            Picture::Small => "fitcom/orbit/planet-small.jpg",
+        }
+    }
+
+    pub fn bytes(self) -> &'static [u8] {
+        match self {
+            Picture::Planet => include_bytes!("assets/orbit/planet.jpg"),
+            Picture::Glass => include_bytes!("assets/orbit/planet-glass.jpg"),
+            Picture::Small => include_bytes!("assets/orbit/planet-small.jpg"),
+        }
+    }
+}
+
+/// The asset source for the whole app: our icons and pictures first, then gpui-kit's own bundle, which
 /// its components (Select's chevron, Checkbox's tick, …) load by their own paths.
 pub struct Assets;
 
@@ -116,6 +149,9 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(icon) = Icon::ALL.iter().find(|i| i.path() == path) {
             return Ok(Some(Cow::Borrowed(icon.bytes())));
+        }
+        if let Some(picture) = Picture::ALL.iter().find(|p| p.path() == path) {
+            return Ok(Some(Cow::Borrowed(picture.bytes())));
         }
         gpui_kit::assets::Assets.load(path)
     }
