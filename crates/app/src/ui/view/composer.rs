@@ -1211,6 +1211,8 @@ pub(super) mod window_tests {
                 media_port: 0,
             };
             let mut state = UiState::build(&Snapshot::default(), &constants(), 0, &HashMap::new());
+            // The shell most window tests are about; `orbit.rs` sets its own.
+            state.theme = theme::ThemeId::Classic;
             state.peers = vec![
                 peer(BOB, "Bob"),
                 peer("c3e5a7b9-2d4f-4b6c-9e8a-1f2b3c4d5e6f", "Carol"),

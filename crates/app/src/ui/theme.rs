@@ -37,10 +37,10 @@ use std::sync::atomic::{AtomicU8, Ordering};
 #[serde(rename_all = "lowercase")]
 pub enum ThemeId {
     /// Design B, "black chrome": rail, channel column, timeline, member list.
-    #[default]
     Classic,
     /// A picture fills the window and everything floats over it: the conversation in a glass
     /// panel, who is in the call in orbit around the planet.
+    #[default]
     Orbit,
 }
 

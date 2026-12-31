@@ -564,7 +564,11 @@ pub fn spawn(
 ) -> Result<EngineHandle> {
     let chat = Chat::new(store)?;
     let (cmd_tx, cmd_rx) = mpsc::channel(64);
-    let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot::default()));
+    // Het thema staat er meteen in, anders opent het venster even in de standaard.
+    let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot {
+        thema: cfg.theme.clone(),
+        ..Snapshot::default()
+    }));
     let voorgrond = Arc::new(AtomicBool::new(true));
     let (file_tx, file_rx) = mpsc::channel(64);
     let (kijker_tx, kijker_rx) = mpsc::unbounded_channel();

@@ -1013,14 +1013,13 @@ mod tests {
         let lees = |regel: &str| -> Config {
             toml::from_str(&format!("display_name = \"Alice\"\n{regel}")).unwrap()
         };
-        assert_eq!(ThemeId::from_name(&lees("").theme), ThemeId::Classic);
-        assert_eq!(
-            ThemeId::from_name(&lees("theme = \"reef\"").theme),
-            ThemeId::Classic
-        );
-        let gezet = lees("theme = \"orbit\"");
+        // Leeg is wat 1.21.0 opsloeg voor wie nooit iets koos.
+        for regel in ["", "theme = \"\"", "theme = \"reef\""] {
+            assert_eq!(ThemeId::from_name(&lees(regel).theme), ThemeId::Orbit);
+        }
+        let gezet = lees("theme = \"classic\"");
         let terug: Config = toml::from_str(&toml::to_string_pretty(&gezet).unwrap()).unwrap();
-        assert_eq!(ThemeId::from_name(&terug.theme), ThemeId::Orbit);
+        assert_eq!(ThemeId::from_name(&terug.theme), ThemeId::Classic);
     }
 
     /// Een config van vóór deze instelling laat tekenen toe, zoals toen; uit overleeft
