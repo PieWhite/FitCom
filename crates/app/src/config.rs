@@ -92,6 +92,10 @@ pub struct Config {
     #[serde(default)]
     pub theme: String,
 
+    /// Draait de planeet van `orbit`. Alleen met FitCom vooraan; uit is het een stilstaand beeld.
+    #[serde(default = "waar")]
+    pub planet_turns: bool,
+
     /// Mogen kijkers op je gedeelde scherm tekenen (beslissing 45). Standaard aan, zoals
     /// vóór deze instelling; uit wist alles wat er staat.
     #[serde(default = "waar")]
@@ -622,6 +626,7 @@ impl Config {
             clips: ClipsConfig::default(),
             push_to_talk: PushToTalkConfig::default(),
             share_activity: default_share_activity(),
+            planet_turns: true,
             theme: String::new(),
             allow_drawing: true,
             allow_remote_control: false,
@@ -1003,6 +1008,17 @@ mod tests {
         assert!(!uit.share_activity);
         let terug: Config = toml::from_str(&toml::to_string_pretty(&uit).unwrap()).unwrap();
         assert!(!terug.share_activity);
+    }
+
+    /// Wie van een oudere versie komt krijgt de draaiende planeet; uit overleeft
+    /// opslaan-en-teruglezen.
+    #[test]
+    fn de_planeet_draait_tenzij_je_hem_uitzet() {
+        let oud: Config = toml::from_str(r#"display_name = "Alice""#).unwrap();
+        assert!(oud.planet_turns && Config::template().planet_turns);
+        let uit: Config = toml::from_str("display_name = \"Alice\"\nplanet_turns = false").unwrap();
+        let terug: Config = toml::from_str(&toml::to_string_pretty(&uit).unwrap()).unwrap();
+        assert!(!terug.planet_turns);
     }
 
     /// Een oude config, en een thema dat deze versie niet kent, openen met de standaard; een

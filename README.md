@@ -79,7 +79,7 @@ peers sync with each other whenever they reconnect.
 - **Recap**: a weekly look at time in calls, time sharing, messages, files, Wordle and Krillion points for each peer, counted on your own machine.
 
 ### ⚙️ Little things that matter
-- **Two themes**, chosen under Settings → Account: *Orbit*, the default, where the call is a planet: whoever joins goes into orbit around it, and the conversation floats over it; and *Classic*, all black.
+- **Two themes**, chosen under Settings → Account: *Orbit*, the default, where the call is a planet: whoever joins goes into orbit around it, and the conversation floats over it (the planet turns while FitCom is in front; a switch stops it); and *Classic*, all black.
 - **Invite codes** (`fitcom1:…`), with automatic router port mapping (UPnP / PCP / NAT-PMP).
 - **Self-healing mesh**: peers remember where they last saw each other, and learn new IPs from a third peer.
 - **Signed auto-updates** on Windows (Ed25519 + BLAKE3).

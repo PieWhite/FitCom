@@ -29,6 +29,7 @@ pub mod channels;
 pub mod composer;
 pub mod dialogs;
 pub mod format;
+mod globe;
 pub mod krillion;
 pub mod markup;
 pub mod members;
@@ -634,6 +635,7 @@ pub struct AppView {
     drop_hover: bool,
     /// The blurred ground of Orbit's panel.
     glass: orbit::Glass,
+    planet: orbit::Planet,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<gpui_kit::Subscription>,
 }
@@ -721,6 +723,8 @@ impl AppView {
                     .voorgrond
                     .store(active, std::sync::atomic::Ordering::Relaxed);
                 this.v_mut().focused = active;
+                // Here too: a window that is hidden may not be drawn again.
+                this.turn_planet(window, cx);
                 if looking(&this.v) && unread_count(&this.s, &this.v) > 0 {
                     commands::mark_read(&this.ui, &active_channel(&this.v));
                 }
@@ -749,6 +753,7 @@ impl AppView {
             was_narrow: None,
             drop_hover: false,
             glass: orbit::Glass::default(),
+            planet: orbit::Planet::default(),
             _tasks: tasks,
             _subscriptions: subscriptions,
         };
@@ -1385,7 +1390,9 @@ impl AppView {
         let geo = orbit::Geo::of(snap, window);
         // The strip at the top goes under the scene: it drags the window, and the people who
         // wait in it have to stay clickable.
-        let mut parts = vec![orbit::sky(&geo), orbit::top_edge(snap, &geo, window, cx)];
+        let mut parts = vec![orbit::sky(&geo)];
+        parts.extend(self.planet.element(&geo));
+        parts.push(orbit::top_edge(snap, &geo, window, cx));
         if snap.v.view == View::Settings {
             let pane = cached(&self.panes.settings);
             parts.push(orbit::settings(&geo, &mut self.glass, pane, window, cx));
@@ -1434,6 +1441,7 @@ impl Render for AppView {
             }
         }
 
+        self.turn_planet(window, cx);
         let snap = self.snapshot();
         let parts = match theme::current() {
             theme::ThemeId::Classic => self.classic(&snap, window, cx),

@@ -763,6 +763,9 @@ pub struct UiState {
     /// The look of the window. Comes from `config.toml`.
     #[serde(default)]
     pub theme: super::theme::ThemeId,
+    /// Whether Orbit's planet turns. Comes from `config.toml`.
+    #[serde(default)]
+    pub planet_turns: bool,
     /// Whether viewers may draw on a screen you start sharing: the default in the picker.
     /// Comes from `config.toml`.
     #[serde(default)]
@@ -1175,6 +1178,7 @@ impl UiState {
             },
             share_activity: snap.deel_activiteit,
             theme: super::theme::ThemeId::from_name(&snap.thema),
+            planet_turns: snap.planeet_draait,
             allow_drawing: snap.tekenen,
             allow_remote_control: snap.bedienen,
             remote_control_available: remote_control_available(),

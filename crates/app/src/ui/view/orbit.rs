@@ -14,14 +14,15 @@ use super::super::theme;
 use super::widgets::{
     avatar, badge, face, focus_ring, meter_view, pane_title, selectable, tooltip, Btn, BtnKind,
 };
-use super::{call, channels, rail, status, strip, timeline, titlebar};
-use super::{AppSnapshot, Overlay, View};
+use super::{call, channels, globe, rail, status, strip, timeline, titlebar};
+use super::{AppSnapshot, AppView, Overlay, View};
 use gpui_kit::{
-    div, img, prelude::FluentBuilder, px, radians, AnyElement, App, ClickEvent, Div, ElementId,
-    FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage, Stateful,
-    StatefulInteractiveElement, Styled, StyledImage, TestSupportExt, Window,
+    div, img, prelude::FluentBuilder, px, radians, AnyElement, App, ClickEvent, Context, Div,
+    ElementId, FontWeight, InteractiveElement, IntoElement, ObjectFit, ParentElement, RenderImage,
+    Stateful, StatefulInteractiveElement, Styled, StyledImage, Task, TestSupportExt, Window,
 };
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 /// Between the window's edge, the panel and the scene.
 const MARGIN: f32 = 18.;
@@ -247,6 +248,96 @@ pub(super) fn sky(geo: &Geo) -> AnyElement {
         .h(px(PICTURE.1 * scale))
         .object_fit(ObjectFit::Fill)
         .into_any_element()
+}
+
+/// From one step of the planet to the next. A step is about a pixel at its middle, so more frames
+/// would show nothing more; the whole way round takes three and a half minutes.
+const STEP: Duration = Duration::from_millis(67);
+
+/// The turning planet, over the one in the picture.
+#[derive(Default)]
+pub(super) struct Planet {
+    /// The steps made so far.
+    turn: usize,
+    frame: Option<Arc<RenderImage>>,
+    /// Makes the frames, and holds all it needs for that: there only while the planet turns.
+    turning: Option<Task<()>>,
+}
+
+impl Planet {
+    fn show(&mut self, frame: Option<Arc<RenderImage>>, window: &mut Window, cx: &mut App) {
+        if let Some(old) = std::mem::replace(&mut self.frame, frame) {
+            cx.drop_image(old, Some(window));
+        }
+    }
+
+    pub fn element(&self, geo: &Geo) -> Option<AnyElement> {
+        let frame = self.frame.clone()?;
+        let size = frame.size(0);
+        let (x, y, scale) = geo.picture();
+        Some(
+            img(frame)
+                .absolute()
+                .left(px(x + globe::AT.0 * scale))
+                .top(px(y + globe::AT.1 * scale))
+                .w(px(size.width.0 as f32 * scale))
+                .h(px(size.height.0 as f32 * scale))
+                .object_fit(ObjectFit::Fill)
+                .into_any_element(),
+        )
+    }
+}
+
+impl AppView {
+    /// Starts or stops the planet. It turns only while FitCom is in front, so never beside a
+    /// game; behind another window it stands where it was.
+    pub(super) fn turn_planet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !theme::orbit() || !self.s.planet_turns || cx.reduce_motion() {
+            self.planet.turning = None;
+            self.planet.turn = 0;
+            self.planet.show(None, window, cx);
+            return;
+        }
+        if !window.is_window_active() {
+            self.planet.turning = None;
+            return;
+        }
+        if self.planet.turning.is_some() {
+            return;
+        }
+        self.planet.turning = Some(cx.spawn_in(window, async move |this, cx| {
+            let background = cx.background_executor().clone();
+            let globe = match background.spawn(async { globe::Globe::new() }).await {
+                Ok(globe) => Arc::new(globe),
+                Err(e) => {
+                    tracing::warn!(error = %e, "the pictures of the planet are broken");
+                    return;
+                }
+            };
+            loop {
+                let next = background.timer(STEP);
+                let Ok(turn) = this.read_with(cx, |this, _| this.planet.turn) else {
+                    return;
+                };
+                let globe = globe.clone();
+                let frame = background
+                    .spawn(async move {
+                        let frame = image::Frame::new(globe.frame(turn));
+                        Arc::new(RenderImage::new(vec![frame]))
+                    })
+                    .await;
+                let shown = this.update_in(cx, |this, window, cx| {
+                    this.planet.turn = turn.wrapping_add(1);
+                    this.planet.show(Some(frame), window, cx);
+                    cx.notify();
+                });
+                if shown.is_err() {
+                    return;
+                }
+                next.await;
+            }
+        }));
+    }
 }
 
 /// The blurred picture behind one glass panel. GPUI cannot blur what is behind an element, so
@@ -981,7 +1072,7 @@ mod window_tests {
     use crate::ui::state::Presence;
     use crate::ui::theme::ThemeId;
     use gpui_kit::test::TestWindowExt;
-    use gpui_kit::{size, TestAppContext};
+    use gpui_kit::{size, TestAppContext, VisualTestContext};
 
     fn frame(h: &Harness, cx: &mut TestAppContext) {
         cx.run_until_parked();
@@ -1089,6 +1180,63 @@ mod window_tests {
         h.change(cx, |s| s.theme = ThemeId::Classic);
         frame(&h, cx);
         assert_eq!(shells(cx), (false, false));
+    }
+
+    /// The planet takes work only while somebody looks at it: with FitCom in front, in Orbit,
+    /// switched on, and with Windows' animations on. Revert to see it fail: drop a condition
+    /// from `turn_planet`, or its call in the activation observer.
+    #[gpui_kit::test]
+    fn the_planet_turns_only_while_you_look(cx: &mut TestAppContext) {
+        let h = orbit(cx, false);
+        let turning = |cx: &mut TestAppContext| {
+            frame(&h, cx);
+            h.app.read_with(cx, |app, _| app.planet.turning.is_some())
+        };
+        assert!(!turning(cx), "switched off");
+        h.change(cx, |s| s.planet_turns = true);
+        h.with_window(cx, |window, _| window.activate_window());
+        assert!(turning(cx));
+        for _ in 0..2 {
+            cx.executor().advance_clock(STEP);
+            cx.run_until_parked();
+        }
+        let (turn, shown) = h
+            .app
+            .read_with(cx, |app, _| (app.planet.turn, app.planet.frame.is_some()));
+        assert!(turn >= 2 && shown, "{turn} steps");
+
+        // Not drawn again, as a window in the tray: it has to stop without that.
+        VisualTestContext::from_window(h.window, cx).deactivate_window();
+        cx.run_until_parked();
+        let still = h.app.read_with(cx, |app, _| app.planet.turning.is_some());
+        assert!(!still, "behind another window");
+        let stays = h.app.read_with(cx, |app, _| app.planet.frame.is_some());
+        assert!(stays, "it must not jump back");
+        h.with_window(cx, |window, _| window.activate_window());
+        assert!(turning(cx));
+
+        cx.update(|cx| cx.set_reduce_motion(true));
+        assert!(!turning(cx), "no animations");
+        cx.update(|cx| cx.set_reduce_motion(false));
+        assert!(turning(cx));
+        h.change(cx, |s| s.theme = ThemeId::Classic);
+        assert!(!turning(cx), "Classic");
+    }
+
+    /// Revert to see it fail: drop the switch from the theme's field, or its click.
+    #[gpui_kit::test]
+    fn the_planet_has_an_off_switch(cx: &mut TestAppContext) {
+        let mut h = orbit(cx, false);
+        h.change(cx, |s| s.planet_turns = true);
+        h.with_window(cx, |window, cx| window.click("nav-settings", cx));
+        frame(&h, cx);
+        h.with_window(cx, |window, cx| window.click("planet-turns", cx));
+        let sent = h.drain();
+        assert!(
+            sent.iter()
+                .any(|c| matches!(c, UiCommand::ZetPlaneetDraait(false))),
+            "{sent:?}"
+        );
     }
 
     /// The system is the call: who is only online waits in the strip at the top, who is offline

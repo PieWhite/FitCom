@@ -69,6 +69,11 @@ impl SettingsPane {
             commands::set_share_activity(&ui_share, !share)
         });
 
+        let (ui_planet, turns) = (snap.ui.clone(), s.planet_turns);
+        let planet_toggle = Rc::new(move |_: &_, _: &mut _, _: &mut _| {
+            commands::set_planet_turns(&ui_planet, !turns)
+        });
+
         let (ui_start, autostart) = (snap.ui.clone(), s.autostart);
         let start_toggle = Rc::new(move |_: &_, _: &mut _, _: &mut _| {
             commands::set_autostart(&ui_start, !autostart)
@@ -145,6 +150,18 @@ impl SettingsPane {
                         ),
                     ),
             )
+            .when(s.theme == ThemeId::Orbit, |tab| {
+                tab.field(switch_row(
+                    "Turning planet",
+                    &[Piece::Text(concat!(
+                        "Only while FitCom is the window in front, so it takes nothing from a ",
+                        "game. Off, it stands still."
+                    ))],
+                    "planet-turns",
+                    turns,
+                    planet_toggle,
+                ))
+            })
             .field(
                 div()
                     .child(label("Status"))

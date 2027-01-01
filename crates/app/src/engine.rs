@@ -281,6 +281,8 @@ pub struct Snapshot {
     pub deel_activiteit: bool,
     /// Het uiterlijk van het venster (`Config::theme`).
     pub thema: String,
+    /// Draait de planeet (`Config::planet_turns`).
+    pub planeet_draait: bool,
     /// Live account preferences, also used by the window close handler.
     pub autostart: bool,
     pub minimize_to_tray: bool,
@@ -375,6 +377,8 @@ pub enum UiCommand {
     ZetActiviteitDelen(bool),
     /// Het uiterlijk van het venster; de naam gaat naar `config.toml`.
     ZetThema(String),
+    /// De planeet van Orbit laten draaien (`Config::planet_turns`).
+    ZetPlaneetDraait(bool),
     /// Apply startup registration and persist the account preferences.
     ZetAutostart(bool),
     ZetMinimizeToTray(bool),
@@ -567,6 +571,7 @@ pub fn spawn(
     // Het thema staat er meteen in, anders opent het venster even in de standaard.
     let (snap_tx, snap_rx) = watch::channel(Arc::new(Snapshot {
         thema: cfg.theme.clone(),
+        planeet_draait: cfg.planet_turns,
         ..Snapshot::default()
     }));
     let voorgrond = Arc::new(AtomicBool::new(true));
@@ -2689,6 +2694,12 @@ impl Engine {
                     self.fout = Some(format!("config opslaan: {e:#}"));
                 }
             }
+            UiCommand::ZetPlaneetDraait(aan) => {
+                self.cfg.planet_turns = aan;
+                if let Err(e) = self.cfg.save(&self.config_path) {
+                    self.fout = Some(format!("config opslaan: {e:#}"));
+                }
+            }
             UiCommand::ZetActiviteitDelen(aan) => {
                 if self.cfg.share_activity != aan {
                     self.cfg.share_activity = aan;
@@ -4213,6 +4224,7 @@ impl Engine {
             push_to_talk: self.cfg.push_to_talk.clone(),
             deel_activiteit: self.cfg.share_activity,
             thema: self.cfg.theme.clone(),
+            planeet_draait: self.cfg.planet_turns,
             eigen_spel: self.speelt_rust.huidig().map(str::to_owned),
             tekenen: self.cfg.allow_drawing,
             bedienen: self.cfg.allow_remote_control && BEDIENEN_KAN,

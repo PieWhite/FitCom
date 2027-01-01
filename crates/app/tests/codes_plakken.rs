@@ -47,6 +47,7 @@ fn config(naam: &str, poort: u16, downloads: &Path) -> Config {
         push_to_talk: Default::default(),
         share_activity: false,
         theme: String::new(),
+        planet_turns: true,
         allow_drawing: true,
         allow_remote_control: false,
         auto_popout: false,
