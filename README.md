@@ -75,7 +75,7 @@ peers sync with each other whenever they reconnect.
 - **Drag, drop or paste** files into chat. The offer syncs to everyone like a message, and peers download the bytes directly from you.
 
 ### 🟩 Daily Wordle, Krillion and 📊 Recap
-- Play **today's Wordle** and **today's Krillion** from the dedicated rail buttons or the composer `+` menu, with synced daily results and scoreboards covering every day, solo days included.
+- Play **today's Wordle** and **today's Krillion** from the dedicated rail buttons or the composer `+` menu, with synced daily results and scoreboards covering every day. A solo day earns a point in Wordle; in Krillion at least one other person has to play that day.
 - **Recap**: a weekly look at time in calls, time sharing, messages, files, Wordle and Krillion points for each peer, counted on your own machine.
 
 ### ⚙️ Little things that matter

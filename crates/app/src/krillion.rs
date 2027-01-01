@@ -1009,10 +1009,14 @@ pub struct Stand {
 
 /// De peers die op deze dag een punt krijgen.
 ///
-/// Leeg als niemand boven nul scoorde. Ook een solo-dag levert het punt op, net als bij Wordle.
+/// Leeg als niemand boven nul scoorde, of als er maar één peer speelde (2027-01-01): zonder
+/// tegenstander valt er niets te winnen. Wordle geeft op een solo-dag wél een punt.
 /// **De hoogste score wint, en bij gelijke score de kortste speeltijd.** Een uitslag zonder
 /// gemeten tijd telt als traagst denkbaar (`u32::MAX`).
 pub fn winnaars(dag: &[KrillionEntry]) -> Vec<PeerId> {
+    if dag.len() < 2 {
+        return Vec::new();
+    }
     let tijd = |e: &KrillionEntry| e.seconds.unwrap_or(u32::MAX);
     let Some(beste) = dag.iter().filter(|e| e.score > 0).map(|e| e.score).max() else {
         return Vec::new();
@@ -1339,12 +1343,18 @@ mod tests {
         ];
         assert_eq!(winnaars(&gelijk), vec![peer(1), peer(2)]);
 
-        // Solo-dag boven nul scoort, 0 punten niet.
-        assert_eq!(
-            winnaars(&[uitslag(20_261_216, peer(1), 10, Some(30))]),
-            vec![peer(1)]
-        );
-        assert!(winnaars(&[uitslag(20_261_216, peer(1), 0, Some(30))]).is_empty());
+        // Alleen spelen levert niets op; een ander die meedeed telt ook met score nul.
+        let solo = [uitslag(20_261_216, peer(1), 10, Some(30))];
+        assert!(winnaars(&solo).is_empty());
+        assert_eq!(standen(&solo)[0].punten, 0);
+        assert_eq!(standen(&solo)[0].gespeeld, 1);
+        let samen = [solo[0].clone(), uitslag(20_261_216, peer(2), 0, Some(30))];
+        assert_eq!(winnaars(&samen), vec![peer(1)]);
+        let nullen = [
+            uitslag(20_261_216, peer(1), 0, Some(30)),
+            uitslag(20_261_216, peer(2), 0, Some(30)),
+        ];
+        assert!(winnaars(&nullen).is_empty());
 
         // Zonder tijd verliest van gemeten tijd.
         let zonder_tijd = [

@@ -2540,7 +2540,7 @@ fn standings(k: &KrillionState) -> Div {
                 .text_color(theme::TEXT_MUTED)
                 .line_height(relative(1.5))
                 .child(
-                    "Nobody has finished a dive yet. A day is worth one point to whoever scores the highest, and on a tie to whoever was quickest.",
+                    "Nobody has finished a dive yet. A day with at least two divers is worth one point to whoever scores the highest, and on a tie to whoever was quickest.",
                 ),
         );
     }
